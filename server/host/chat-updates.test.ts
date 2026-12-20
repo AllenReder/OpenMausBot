@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import { parseStoredConfig } from "../config.ts";
 import { contextText, isContextMessage, modelLine } from "../delta-context.ts";
+import type { ReplyRequest } from "../drivers/pi-reply.ts";
 import { readMessageText, recallMessages, searchMessages } from "../message-db.ts";
 import { reviewTranscript } from "../skill-review.ts";
 import { Store } from "../store.ts";
@@ -63,6 +64,39 @@ it("persists ordered native bubbles across restart and pagination without semant
   expect(recallMessages("Progressfixture", [threadId])).toEqual([]);
   expect(searchMessages("Progressfixture", 10, threadId)).toEqual([]);
   expect(readMessageText(threadId, progress.id)).toBeNull();
+});
+
+it("tells only the progress helper what this turn has already shown", async () => {
+  vi.useFakeTimers();
+  const { turn, store, threadId } = fixture();
+  const ask = vi.fn<ReplyRequest>()
+    .mockResolvedValueOnce("Checking now.")
+    .mockResolvedValueOnce("Mail client installed.")
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce("Archive test passed.");
+  turn.ready("acknowledge", ask);
+  turn.firstTools(() => true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ask.mock.calls[0]?.[1]).not.toContain("Already shown");
+
+  store.appendMessage(threadId, { role: "bot", kind: "text", text: "Unrelated turn", turnId: "other" });
+  store.appendMessage(threadId, { role: "bot", kind: "text", text: "Mailbox setup started. secret", turnId });
+  turn.mainText();
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(ask.mock.calls[1]?.[1]).toContain('"Checking now."\n"Mailbox setup started. ***"');
+  expect(ask.mock.calls[1]?.[1]).not.toMatch(/Unrelated turn|\bsecret\b|Mail client installed/);
+
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(ask.mock.calls[2]?.[1]).toContain('"Mail client installed."');
+  expect(ask.mock.calls[2]?.[1]).toContain("Do not restate an earlier fact in different words");
+  expect(store.activePath(threadId).filter(line => line.displayOnly)).toHaveLength(2);
+
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.activePath(threadId).filter(line => line.displayOnly).map(line => line.text))
+    .toEqual(["Checking now.", "Mail client installed.", "Archive test passed."]);
 });
 
 it.each(["stop", "branch", "answer", "new message", "skip", "secret", "timeout"])("drops updates after %s", async mode => {
