@@ -74,6 +74,15 @@ Use OMB_PI_REPLY_DIAGNOSTICS=1 on an isolated host for turn/step prefix checks
 as described in the voice note guide. Delayed requests for older steps skip.
 Vitest suites chat-updates and reply-wire cover server storage, replay and Companion.
 
+For a synthetic or isolated run, start the host with `OMB_PI_REPLY_LOG_OUTPUT=1`
+to write `pi-reply-output.jsonl` in its data directory. This independent,
+default-off switch records each returned helper's visible text before validation,
+its stop reason and whether its output passed format validation. It does not log
+reasoning, prompts, tool output, or main responses. The host redacts known secrets;
+the file may still contain private text, so do not share it without reviewing the
+contents. Oversize text is omitted. The file is owner-only and is cleared when it
+reaches 256 KiB. Disable the switch and remove the file when finished.
+
 ## Paired-device checks still required
 
 1. Pair official iOS to the isolated modified host. Open the same bot task on

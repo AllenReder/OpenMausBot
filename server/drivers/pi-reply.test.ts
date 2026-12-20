@@ -59,7 +59,7 @@ it("rejects a Chat Completions tool call and never continues it", async () => {
   const streamSimple = vi.fn(() => ({ result: async () => ({ stopReason: "toolUse", content: [{ type: "toolCall" }] }) }));
   const ctx = { model: { provider: "fixture", id: "main", api: "openai-completions" }, modelRegistry: { streamSimple, find: () => undefined } };
   const result = await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m);
-  expect(result.text).toBeUndefined();
+  expect(result).toMatchObject({ text: undefined });
   expect(streamSimple).toHaveBeenCalledTimes(1);
 });
 
@@ -93,5 +93,20 @@ it("requires an explicit no-tools choice on the actual Completions payload", asy
     return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "SAY: Ready." }] }) };
   });
   const ctx = { model, modelRegistry: { streamSimple, find: () => undefined } };
-  expect((await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m)).text).toBe("SAY: Ready.");
+  expect(await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m)).toMatchObject({ text: "SAY: Ready." });
+});
+
+it("captures only model-visible text for diagnosis even when completion is cut off", async () => {
+  const model = { provider: "fixture", id: "small", api: "openai-responses" };
+  const streamSimple = vi.fn(() => ({ result: async () => ({
+    stopReason: "length", content: [
+      { type: "thinking", text: "private reasoning" },
+      { type: "text", text: "SAY: Partial" },
+      { type: "toolCall", text: "private arguments" },
+    ],
+  }) }));
+  const ctx = { model, modelRegistry: { streamSimple, find: () => undefined } };
+  const run = (capture: boolean) => generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m, undefined, false, capture);
+  expect(await run(false)).not.toHaveProperty("output");
+  expect(await run(true)).toMatchObject({ text: undefined, output: { stopReason: "length", excerpt: "SAY: Partial", truncated: false } });
 });

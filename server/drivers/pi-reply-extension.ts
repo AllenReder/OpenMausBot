@@ -17,7 +17,7 @@ const supported = new Set(["openai-completions", "openai-responses", "openai-cod
 const piSdk = "@earendil-works/pi-coding-agent";
 
 export async function generateReply(ctx: Context, snapshot: unknown[], instruction: string, modelId: string | undefined,
-  reasoning: string, signal: AbortSignal, convert: (messages: unknown[]) => unknown[], main?: Record<string, unknown>, diagnostics = false) {
+  reasoning: string, signal: AbortSignal, convert: (messages: unknown[]) => unknown[], main?: Record<string, unknown>, diagnostics = false, captureOutput = false) {
   const split = modelId?.indexOf("/") ?? -1;
   const model = modelId ? ctx.modelRegistry.find(modelId.slice(0, split), modelId.slice(split + 1)) : ctx.model;
   if (!model || !supported.has(model.api)) return { status: "unsupported" };
@@ -41,10 +41,12 @@ export async function generateReply(ctx: Context, snapshot: unknown[], instructi
     ...(reuseKey || diagnostics || model.api === "openai-completions" ? { onPayload } : {}),
     reasoning, signal, toolChoice: "none", disableContinuation: true, maxTokens: 512,
   }).result();
+  const output = result.content.filter(part => part.type === "text").map(part => part.text).join("");
   const text = result.stopReason === "stop" && result.content.every(part => part.type === "text" || part.type === "thinking")
-    ? result.content.filter(part => part.type === "text").map(part => part.text).join("") : undefined;
+    ? output : undefined;
   const status = signal.aborted ? "timeout" : result.stopReason === "error" ? "error" : undefined;
-  return { status, comparison, model: model.provider + "/" + model.id, usage: result.usage, text: text && text.length <= 650 ? text : undefined };
+  return { status, comparison, model: model.provider + "/" + model.id, usage: result.usage, text: text && text.length <= 650 ? text : undefined,
+    ...(captureOutput ? { output: { stopReason: result.stopReason, excerpt: output.length > 480 ? "" : output, truncated: output.length > 480 } } : {}) };
 }
 
 export function installPiReplies(pi: { on(name: string, handler: (event?: Record<string, unknown>, ctx?: unknown) => void): void }, configPath: string) {
@@ -87,7 +89,7 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
     socket = channel;
     let active: { id: number; controller: AbortController } | undefined;
     const handle = async (line: string) => {
-      const { id, cancel, expectedStep, task, model, effort, timeoutMs, diagnostics } = JSON.parse(line);
+      const { id, cancel, expectedStep, task, model, effort, timeoutMs, diagnostics, captureOutput } = JSON.parse(line);
       if (cancel) {
         if (active?.id === cancel) active?.controller.abort();
         return;
@@ -99,7 +101,7 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
       try {
         const { convertToLlm } = await import(piSdk);
-        const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm, payload, diagnostics);
+        const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm, payload, diagnostics, captureOutput === true);
         channel.write(JSON.stringify({ id, ...result, step: sourceStep }) + "\n");
       } catch { channel.write(JSON.stringify({ id }) + "\n"); }
       finally { if (active?.id === id) active = undefined; }

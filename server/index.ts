@@ -2783,6 +2783,7 @@ function piReplyFor(bot: BotRecord, threadId: string, generation: string, reques
       redact: text => redactSecretsInText(text, bot.id),
     }) : undefined,
     policy: {
+      outputLog: { directory: DATA_DIR, redact: text => redactSecretsInText(text, bot.id) },
       check() {
         if (policyModelRefusal(instance)) throw new Error("Model unavailable");
         assertWithinBudget(cfg, DATA_DIR);
