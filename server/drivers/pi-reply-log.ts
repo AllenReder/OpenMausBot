@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { TurnUsage } from "./pi-usage.ts";
 import type { prefixComparison } from "./pi-reply-wire.ts";
 
-export type ReplyStatus = "trigger" | "unsupported" | "skip" | "invalid" | "timeout" | "budget" | "error" |
+export type ReplyStatus = "trigger" | "unsupported" | "filtered" | "skip" | "invalid" | "timeout" | "budget" | "error" |
   "main-started" | "main-ended" | "cancelled" | "sent" | "usage" | "tts-unavailable" | "tts-error" | "prefix" | "duplicate";
 const fields: (keyof ReturnType<typeof prefixComparison>)[] = [
   "mainSystemBytes", "helperSystemBytes", "sameSystem", "mainTools", "helperTools", "mainToolBytes", "helperToolBytes",
@@ -23,7 +23,7 @@ export function replyLog(turnId: string, job: "main" | "smart-voice" | "acknowle
   } catch { /* Logging cannot interrupt a turn. */ }
 }
 
-export function replyOutcome(status: unknown, text: unknown): ReplyStatus {
+export function replyOutcome(status: unknown): ReplyStatus {
   if (status === "unsupported" || status === "error" || status === "timeout") return status;
-  return text === "SKIP" ? "skip" : "invalid";
+  return "invalid";
 }

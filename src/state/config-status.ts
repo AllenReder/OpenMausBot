@@ -108,6 +108,7 @@ export interface ConfigStatus {
   threadTitles?: { model: Pick<ModelSelection, "instanceId" | "model"> | null; followUp: boolean; instances: string[] };
   automaticRecovery?: { enabled: boolean; backup?: ModelSelection };
   /** Prompt-cache keep-warm for idle Claude threads. Absent from older servers. */
+  smartVoice?: { enabled: boolean; mode?: "auto" | "always"; prompt?: string; model?: string; effort?: "low" | "medium" | "high"; timeoutMs?: number };
   cacheKeepWarm?: { enabled: boolean; windowMinutes: number };
   /** config.json teammateSkills: what a lead bot's change to its teammates' skills does. Absent from older servers. */
   teammateSkills?: "apply" | "ask" | "off";

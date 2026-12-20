@@ -1,9 +1,22 @@
 # Selective Pi voice notes
 
-In the isolated host's config.json, add a top-level field and restart the host.
+In desktop or web settings, open AI → Other services → Voice and calls and find Smart voice notes
+beside Voice note with every reply. This administrator setting applies across
+the host. Switches and selections save immediately. Text fields save on blur.
+Clear a prompt or model to restore the default. Check by reopening settings.
+The every-reply setting still takes priority on bots where it is active.
+
+With auto (also the default for existing configurations) the helper can
+return SKIP. Always asks for a separate script on every eligible success.
+Malformed output, SKIP in always mode, timeouts and synthesis failures leave
+the text alone. No full-answer fallback. Diagnostic states are invalid, skip,
+filtered, timeout and tts-error. The script body is limited to 320 characters
+after the literal `SAY: ` prefix.
+
+Alternatively, edit config.json on an isolated host and restart that host.
 
 ```json
-{ "smartVoice": { "enabled": true, "prompt": "", "effort": "low", "timeoutMs": 12000 } }
+{ "smartVoice": { "enabled": true, "mode": "auto", "prompt": "", "effort": "low", "timeoutMs": 12000 } }
 ```
 
 This opt-in applies to direct human turns. Set an optional `model` to a Pi
@@ -13,7 +26,7 @@ the current model. Effort accepts low, medium or high. Timeout is 500–30000 ms
 An empty prompt restores the default. With MiniMax try "Use (laughs) sparingly."
 Every-reply voice takes precedence. Turn off automatic readout during playback tests.
 Existing voice attachments suppress generation. The helper needs a kept Pi process
-and a supported Responses, Codex Responses, Anthropic Messages or Gemini Generative
+and a supported Chat Completions, Responses, Codex Responses, Anthropic Messages or Gemini Generative
 AI adapter. Unsupported engines and managed hosted models skip it.
 
 Run `node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)"`

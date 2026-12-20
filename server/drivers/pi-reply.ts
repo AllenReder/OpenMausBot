@@ -1,3 +1,4 @@
+import { parseReply } from "./pi-reply-format.ts";
 import { replyLog, replyOutcome } from "./pi-reply-log.ts";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import { PiRunUsage, type TurnUsage } from "./pi-usage.ts";
 
 export interface ReplyOptions {
   model?: string;
+  mode?: "auto" | "always";
   prompt?: string;
   effort?: "low" | "medium" | "high";
   timeoutMs?: number;
@@ -22,6 +24,7 @@ export type ReplyRequest = (options: ReplyOptions, task: string) => Promise<stri
 export function openPiReply(directory: string, turnId: string, policy: ReplyPolicy, register: (request: ReplyRequest) => void) {
   let client: Socket | undefined;
   let pending: ((value?: string) => void) | undefined;
+  let optional = true;
   let timer: NodeJS.Timeout | undefined;
   const close = () => {
     clearTimeout(timer);
@@ -42,8 +45,9 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
     if (comparison) replyLog(turnId, "smart-voice", "prefix", undefined, comparison, step);
     if (run.usage) replyLog(turnId, "smart-voice", "usage", run.usage, undefined, step);
     if (run.usage && typeof model === "string" && model.length <= 256) policy.book(model, run.usage, run.cost);
-    if (!status && typeof text === "string" && /^SAY: [^\r\n]{1,320}$/u.test(text)) pending(text.slice(5).trim());
-    else replyLog(turnId, "smart-voice", replyOutcome(status, text));
+    const result = status ? { status: replyOutcome(status) } : parseReply(text, 320, optional);
+    if ("body" in result) pending(result.body);
+    else replyLog(turnId, "smart-voice", result.status);
     close();
   };
   const server = createServer((socket) => {
@@ -61,12 +65,13 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
   server.on("error", close);
   try {
     server.listen(join(directory, "reply.sock"));
-    register(({ model, effort = "low", timeoutMs = 12000 }, task) => new Promise((resolve) => {
+    register(({ model, mode, effort = "low", timeoutMs = 12000 }, task) => new Promise((resolve) => {
       replyLog(turnId, "smart-voice", "trigger");
       if (!client || client.destroyed || pending) {
         replyLog(turnId, "smart-voice", "unsupported");
         return resolve(undefined);
       }
+      optional = mode !== "always";
       pending = resolve;
       try {
         policy.check();

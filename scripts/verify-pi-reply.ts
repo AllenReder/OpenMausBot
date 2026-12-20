@@ -95,6 +95,16 @@ try {
     if (child.exitCode !== null || Date.now() > deadline) throw new Error(errors);
     await delay(150);
   }
+  const initial = await api("config");
+  assert.equal(initial.smartVoice.enabled, true);
+  await assert.rejects(api("config", "PUT", { smartVoice: { mode: "wrong" } }), /400/);
+  await api("config", "PUT", { smartVoice: { prompt: "Brief", timeoutMs: 12000, model: "fixture/fixture" } });
+  await api("config", "PUT", { smartVoice: { enabled: false } });
+  assert.equal((await api("config")).smartVoice.prompt, "Brief");
+  await api("config", "PUT", { smartVoice: { enabled: true, prompt: " ", model: "", mode: "always" } });
+  const refreshed = await api("config");
+  assert.deepEqual(refreshed.smartVoice, { enabled: true, prompt: "", mode: "always", timeoutMs: 12000 });
+  assert.deepEqual(refreshed.tts, initial.tts);
   const { bot } = await api("bots", "POST", { name: "Fixture", settings: { soul: "Synthetic identity. ".repeat(500) } });
   await api("bots/" + bot.id, "PATCH", { modelSelection: { instanceId: "pi", model: "fixture/fixture" } });
   await api("bots/" + bot.id + "/messages", "POST", { text: "Synthetic context. ".repeat(1100) + "Finish the synthetic example." });
@@ -132,6 +142,7 @@ try {
   assert.equal(booked, expectedTokens);
   assert.equal(cached, expectedCached);
   const [main, helper] = requests;
+  assert.doesNotMatch(JSON.stringify(helper.input.at(-1)), /SKIP|optional voice/);
   assert.equal(helper.tool_choice, "none");
   assert.ok(main.prompt_cache_key);
   assert.equal(helper.prompt_cache_key, main.prompt_cache_key);

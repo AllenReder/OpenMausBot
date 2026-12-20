@@ -42,9 +42,9 @@ export async function generateReply(ctx: Context, snapshot: unknown[], instructi
     reasoning, signal, toolChoice: "none", disableContinuation: true, maxTokens: 512,
   }).result();
   const text = result.stopReason === "stop" && result.content.every(part => part.type === "text" || part.type === "thinking")
-    ? result.content.filter(part => part.type === "text").map(part => part.text).join("").trim() : undefined;
+    ? result.content.filter(part => part.type === "text").map(part => part.text).join("") : undefined;
   const status = signal.aborted ? "timeout" : result.stopReason === "error" ? "error" : undefined;
-  return { status, comparison, model: model.provider + "/" + model.id, usage: result.usage, text: text && text.length <= 330 ? text : undefined };
+  return { status, comparison, model: model.provider + "/" + model.id, usage: result.usage, text: text && text.length <= 650 ? text : undefined };
 }
 
 export function installPiReplies(pi: { on(name: string, handler: (event?: Record<string, unknown>, ctx?: unknown) => void): void }, configPath: string) {
