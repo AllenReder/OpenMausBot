@@ -24,7 +24,7 @@ function openingSubject(text: string): string | undefined {
   const clean = text.trim().toLowerCase().replace(/[。.～~]$/, "");
   const match = clean.match(/^(?:好(?:的|嘞)?[，, ]*)?我(?:来|先|这就|马上|帮你|去|给你)*(?:查一查|看一看|查查|看看|看下|查下|检查|查看|查询|找找|搜搜|查|看|搜)(?:一下|下)?\s*([^，,。；]+)$/u)
     ?? clean.match(/^(?:i(?:'ll|’ll| will) |let me )?(?:checking|check|look into|looking into|take a look at|looking at) (?:the )?([\w #/-]+)$/u);
-  if (!match || /是否|有没有|怎么|哪里|谁|吗|了|已经|[\u0000-\u001f]/u.test(match[1])) return;
+  if (!match || /是否|有没有|怎么|哪里|谁|吗|了|已经|\p{Cc}/u.test(match[1])) return;
   const subject = match[1].replace(/\s+/g, "").replace(/的(?=pr|拉取请求)/u, "");
   return subject.length >= 2 ? subject : undefined;
 }
