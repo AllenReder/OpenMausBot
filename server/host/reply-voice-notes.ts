@@ -1,5 +1,7 @@
 // "Voice note with every reply": the harness, not the model, speaks a settled reply in the bot's voice and attaches
 // it the way a send_voice_note clip lands, so every engine gets it.
+import { isDeepStrictEqual } from "node:util";
+import { voiceProvider } from "../tts/index.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { lastNonReceipt } from "../../src/lib/receipts.ts";
 import { replyFormat } from "../drivers/pi-reply-format.ts";
@@ -18,6 +20,10 @@ export const VOICE_NOTE_MAX_CHARS = 1000;
 /** A bot's own switch wins; without one it follows the installation's Voice setting. */
 export function wantsReplyVoiceNote(bot: Pick<BotRecord, "voiceNoteEveryReply">, cfg: AppConfig): boolean {
   return bot.voiceNoteEveryReply ?? cfg.tts?.everyReply === true;
+}
+
+export function smartVoiceOptions(bot: Pick<BotRecord, "voiceNotes" | "voiceNoteEveryReply">, cfg: AppConfig) {
+  if (bot.voiceNotes !== false && !wantsReplyVoiceNote(bot, cfg) && cfg.smartVoice?.enabled) return cfg.smartVoice;
 }
 
 /** What the note says: the reply as speech, cut at the last sentence that fits, or at a word with an ellipsis. */
@@ -39,7 +45,7 @@ export function endedTurnNoteWords(reply: string, ending: string, max = VOICE_NO
 }
 
 export interface ReplyVoiceNoteDeps {
-  store: Pick<Store, "messagesFor" | "activePath" | "patchMessage" | "appendMessage" | "insertMessageAfter">;
+  store: Pick<Store, "bot" | "messagesFor" | "activePath" | "patchMessage" | "appendMessage" | "insertMessageAfter">;
   config(): AppConfig;
   voiceReady(cfg: AppConfig, voice?: string): boolean;
   speak(cfg: AppConfig, text: string, voice?: string): Promise<{ bytes: Uint8Array | Buffer; mime: string }>;
@@ -98,23 +104,32 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const { threadId, turnId, bot } = turn;
     if (!turnId) return;
     const skip = () => replyLog(turnId, "smart-voice", "filtered");
-    const options = cfg.smartVoice;
-    if (!options?.enabled || turn.ending) return skip();
-    if (!deps.voiceReady(cfg, bot.voice)) return replyLog(turnId, "smart-voice", "tts-unavailable");
+    const owner = deps.store.bot(bot.id);
+    const options = owner && smartVoiceOptions(owner, cfg);
+    if (!owner || !options || turn.ending) return skip();
+    const voice = owner.voice;
+    const provider = voiceProvider(cfg);
+    const settings = structuredClone({ tts: cfg.tts, smartVoice: options });
+    if (!deps.voiceReady(cfg, voice)) return replyLog(turnId, "smart-voice", "tts-unavailable");
     const lines = () => deps.store.activePath(threadId).filter(m => m.turnId === turnId && m.role === "bot");
     const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
     if (!target?.text?.trim() || lines().some(audio)) return skip();
     const current = () => {
+      const config = deps.config(), live = deps.store.bot(bot.id);
+      if (!live || live.voice !== voice || voiceProvider(config) !== provider ||
+          !isDeepStrictEqual(settings, { tts: config.tts, smartVoice: smartVoiceOptions(live, config) }) ||
+          !deps.voiceReady(config, voice)) return;
       const path = lines();
-      if (path.some(audio) || !deps.config().smartVoice?.enabled) return;
-      return path.find(m => m.id === target.id && m.text === target.text && m.turnSucceeded);
+      if (path.some(audio)) return;
+      const reply = path.find(m => m.id === target.id && m.text === target.text && m.turnTerminal && m.turnSucceeded);
+      if (reply) return { reply, config };
     };
     const optional = options.mode !== "always";
     const style = options.prompt?.trim() || [
       optional ? "Choose voice only when hearing it adds warmth or makes the takeaway clearer." : "",
       "In one or two conversational sentences in the user's language, bring out the most useful implication or next step. Do not read the full answer aloud or invent new facts.",
     ].filter(Boolean).join(" ");
-    const minimax = cfg.tts?.provider === "minimax";
+    const minimax = provider === "minimax";
     const task = [
       "The final answer already delivered is " + JSON.stringify(target.text),
       "Write a voice note for that answer. Style preference: " + style,
@@ -124,11 +139,12 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     ].join("\n");
     const words = await request(options, task);
     if (!words) return;
-    if (!current() || deps.redact(words, bot.id) !== words) return skip();
+    const ready = current();
+    if (!ready || deps.redact(words, bot.id) !== words) return skip();
     const caption = words.replace(/\((?:laughs?|chuckles?|sighs?|coughs?|clears throat|gasps?|breath|pant|inhale|exhale|sniffs?|sneezes?|snorts?|burps?|lip-smacking|humming|hissing|emm|ooo|tsk)\)|<#[\d.]+#>/gi, "").trim();
     if (!caption) return skip();
-    const spoken = await deps.speak(cfg, minimax ? words : caption, bot.voice);
-    const reply = current();
+    const spoken = await deps.speak(ready.config, minimax ? words : caption, voice);
+    const reply = current()?.reply;
     if (!reply) return skip();
     const saved = deps.save(Buffer.from(spoken.bytes), spoken.mime);
     let attached = false;

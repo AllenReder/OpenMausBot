@@ -30,6 +30,7 @@ function harness(messages: Message[], cfg: AppConfig = { tts: { everyReply: true
   const appended: Array<Omit<Message, "id" | "at">> = [];
   const deps = {
     store: {
+      bot: vi.fn((): BotRecord | null => bot),
       messagesFor: () => messages,
       activePath: () => messages,
       insertMessageAfter: vi.fn((_thread: string, after: string | undefined, message: Omit<Message, "id" | "at">) => {
@@ -153,6 +154,50 @@ it.each(["minimax", "openai"])("keeps derived speech visible but out of replay f
   expect(contextText(messages[0])).toBe("Complete report");
   messages[0].attachments!.push({ kind: "audio", path: "/manual", mime: "audio/mpeg", text: "Manual note" });
   expect(contextText(messages[0])).toBe("Complete report\n\nManual note");
+});
+
+it("honors a bot opt-out for smart notes without changing every-reply playback", async () => {
+  const { notes, deps, messages } = smartFixture();
+  const muted = { ...bot, voiceNotes: false };
+  deps.store.bot.mockReturnValue(muted);
+  const request = vi.fn(async () => "Note.");
+  notes.register("t1", request);
+  await notes.turnSettled(settled);
+  expect(request).not.toHaveBeenCalled();
+  expect(deps.speak).not.toHaveBeenCalled();
+  await notes.turnSettled({ ...settled, bot: { ...muted, voiceNoteEveryReply: true } });
+  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), "Complete report", undefined);
+  expect(messages[0].attachments).toHaveLength(1);
+});
+
+it.each(["provider", "voice", "default voice", "permission", "every reply", "disabled", "not ready", "deleted"])("drops a pending script after a change to %s", async change => {
+  const { notes, deps } = smartFixture();
+  notes.register("t1", async () => {
+    if (change === "provider") deps.config().tts!.provider = "openai";
+    if (change === "voice") deps.store.bot.mockReturnValue({ ...bot, voice: "new" });
+    if (change === "default voice") deps.config().tts!.voice = "new";
+    if (change === "permission") deps.store.bot.mockReturnValue({ ...bot, voiceNotes: false });
+    if (change === "every reply") deps.config().tts!.everyReply = true;
+    if (change === "disabled") deps.config().smartVoice!.enabled = false;
+    if (change === "not ready") deps.voiceReady.mockReturnValue(false);
+    if (change === "deleted") deps.store.bot.mockReturnValue(null);
+    return "(laughs) Done.";
+  });
+  await notes.turnSettled(settled);
+  expect(deps.speak).not.toHaveBeenCalled();
+  expect(deps.save).not.toHaveBeenCalled();
+});
+
+it("discards speech synthesized after permission was withdrawn", async () => {
+  const { notes, deps } = smartFixture();
+  notes.register("t1", async () => "Done.");
+  deps.speak.mockImplementationOnce(async () => {
+    deps.store.bot.mockReturnValue({ ...bot, voiceNotes: false });
+    return { bytes: Buffer.from("mp3"), mime: "audio/mpeg" };
+  });
+  await notes.turnSettled(settled);
+  expect(deps.speak).toHaveBeenCalledOnce();
+  expect(deps.save).not.toHaveBeenCalled();
 });
 
 it.each(["stop", "internal", "skip", "failure", "branch", "manual", "new turn"])("handles smart voice %s", async mode => {

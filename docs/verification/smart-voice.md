@@ -4,7 +4,9 @@ In desktop or web settings, open AI → Other services → Voice and calls and f
 beside Voice note with every reply. This administrator setting applies across
 the host. Switches and selections save immediately. Text fields save on blur.
 Clear a prompt or model to restore the default. Check by reopening settings.
-The every-reply setting still takes priority on bots where it is active.
+Turning off a bot's voice notes disables smart notes for that bot. Every-reply
+playback keeps its own switch and takes priority. Changing voice, provider or
+permissions during generation discards the pending note.
 
 With auto (also the default for existing configurations) the helper can
 return SKIP. Always asks for a separate script on every eligible success.
