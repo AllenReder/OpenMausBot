@@ -1,22 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { ReplyRequest } from "../server/drivers/pi-reply.ts";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { verificationServerEnvironment, verificationServerArgs } from "./control-omb.ts";
+import { waitForExit } from "../server/testing/cleanup.ts";
+import { freePortBlock } from "../server/testing/ports.ts";
+import type { Message } from "../server/store.ts";
 
-const home = mkdtempSync(join(tmpdir(), "omb-pi-reply-"));
+const home = mkdtempSync(join(tmpdir(), "pr-"));
 const agentDir = join(home, ".pi", "agent");
 mkdirSync(agentDir, { recursive: true });
-Object.assign(process.env, { HOME: home, USERPROFILE: home, OMB_DATA_DIR: join(home, "data"), PI_CODING_AGENT_DIR: agentDir });
-const { PiDriver } = await import("../server/drivers/pi.ts");
-const { ensureDirs } = await import("../server/config.ts");
-ensureDirs();
 const requests: { tool_choice?: string; reasoning?: { effort: string }; tools?: unknown[]; input: unknown[]; instructions?: string; prompt_cache_key?: string; previous_response_id?: string; prompt_cache_retention?: string }[] = [];
+const spoken: string[] = [];
 const provider = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
+  if (!body) return res.writeHead(404).end();
   const payload = JSON.parse(body);
+  if (req.url?.endsWith("/audio/speech")) {
+    spoken.push(payload.input);
+    res.writeHead(200, { "content-type": "audio/mpeg" });
+    return res.end(Buffer.from("ID3 fixture audio"));
+  }
   requests.push(payload);
   const text = payload.tool_choice === "none" ? "SAY: A short note." : "Fixture completed.";
   const item = { type: "message", id: "msg_fixture", role: "assistant", content: [] };
@@ -38,30 +46,69 @@ writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixtu
   baseUrl: "http://127.0.0.1:" + port + "/v1", api: "openai-responses", apiKey: "synthetic-fixture-key",
   models: [{ id: "fixture", name: "Fixture", reasoning: true, input: ["text"], contextWindow: 32768, maxTokens: 4096 }],
 } } }));
-const instance = await PiDriver.create({ instanceId: "fixture", displayName: "Fixture", enabled: true,
-  config: { cli: resolve(process.argv[2]), fullAuto: false }, environment: { HOME: home, USERPROFILE: home } });
-let request: ReplyRequest | undefined;
-let booked = 0, cached = 0;
-const result = Promise.withResolvers<string | undefined>();
-instance.adapter.onEvent(event => {
-  if (event.type === "runtime.error") console.error(event.message);
-  if (event.type === "turn.completed") {
-    if (!event.ok || !request) return result.reject(new Error("Main reply missing"));
-    result.resolve(request({}, "Final answer: Fixture completed. Return SAY: A short note."));
-  }
-});
+const hostPort = await freePortBlock([0, 1]);
+const base = "http://127.0.0.1:" + hostPort;
+const env = verificationServerEnvironment({}, home, hostPort);
+mkdirSync(join(home, "tmp"), { recursive: true });
+writeFileSync(join(home, "config.json"), JSON.stringify({
+  instances: { pi: { driver: "piAgent", config: { cli: resolve(process.argv[2]) } } },
+  smartVoice: { enabled: true },
+  tts: { provider: "chatterbox", baseUrl: "http://127.0.0.1:" + port, voice: "fixture" },
+}));
+const child = spawn(process.execPath, verificationServerArgs(env), { env, stdio: ["ignore", "ignore", "pipe"] });
+let errors = "";
+child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-1500); });
+async function api(path: string, method = "GET", body?: unknown) {
+  const response = await fetch(base + "/api/" + path, {
+    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(path + " " + response.status + " " + (await response.text()).slice(0, 300));
+  return response.json();
+}
 try {
-  const timer = setTimeout(() => result.reject(new Error("Pi timeout")), 30000).unref();
-  await instance.adapter.sendTurn({ threadId: "fixture", text: "Finish the synthetic example.", cwd: home,
-    model: "fixture/fixture", toolScope: { allow: ["native:read"] },
-    piReply: { register: (_, fn) => { request = fn; }, policy: { check() {}, book: (_, usage) => { booked += usage.input + usage.output; cached += usage.cachedInput ?? 0; } } } });
-  const note = await result.promise;
-  clearTimeout(timer);
+  const deadline = Date.now() + 45000;
+  while (!await fetch(base + "/api/health").then(r => r.ok).catch(() => false)) {
+    if (child.exitCode !== null || Date.now() > deadline) throw new Error(errors);
+    await delay(150);
+  }
+  const { bot } = await api("bots", "POST", { name: "Fixture" });
+  await api("bots/" + bot.id, "PATCH", { modelSelection: { instanceId: "pi", model: "fixture/fixture" }, toolScope: { allow: ["native:read"] } });
+  await api("bots/" + bot.id + "/messages", "POST", { text: "Finish the synthetic example." });
+  let messages: Message[] = [];
+  while (Date.now() < deadline) {
+    messages = (await api("threads/" + bot.threadId + "/messages")).messages;
+    if (messages.some(line => line.turnTerminal && line.attachments?.length)) break;
+    await delay(200);
+  }
+  const final = messages.find(line => line.turnTerminal);
+  if (!final?.attachments?.length) {
+    console.error({ errors, requests: requests.length, spoken, lines: messages.map(line => [line.kind, line.text?.slice(0, 80), line.tool?.name, line.turnTerminal]) });
+    throw new Error("Missing final reply or voice attachment");
+  }
+  assert.equal(final.text, "Fixture completed.");
+  const note = spoken[0];
+  assert.deepEqual(final.attachments?.map(file => file.kind === "audio" && file.derived && file.text), [note]);
+  const ledger = join(home, "usage", new Date().toISOString().slice(0, 7) + ".jsonl");
+  let booked = 0, cached = 0;
+  for (let i = 0; i < 30; i++) {
+    if (existsSync(ledger)) {
+      booked = cached = 0;
+      for (const line of readFileSync(ledger, "utf8").trim().split("\n").filter(Boolean)) {
+        const row = JSON.parse(line);
+        if (row.botId !== bot.id || row.trigger?.kind !== "helper") continue;
+        booked += row.input + row.output;
+        cached += row.cachedInput ?? 0;
+      }
+      if (booked >= 35) break;
+    }
+    await delay(100);
+  }
   assert.equal(requests.length, 2);
   assert.equal(note, "A short note.");
   assert.equal(booked, 35);
   assert.equal(cached, 20);
   const [main, helper] = requests;
+  assert.equal(helper.tool_choice, "none");
   assert.ok(main.prompt_cache_key);
   assert.equal(helper.prompt_cache_key, main.prompt_cache_key);
   assert.equal(helper.prompt_cache_retention, main.prompt_cache_retention);
@@ -69,14 +116,13 @@ try {
   assert.equal(helper.instructions, main.instructions);
   assert.deepEqual(helper.input.slice(0, main.input.length), main.input);
   assert.equal(helper.input.length, main.input.length + 1);
-  assert.equal(requests[1].tool_choice, "none");
-  assert.equal(requests[1].reasoning?.effort, "low");
-  assert.ok(requests[0].tools?.length);
-  assert.deepEqual(requests[0].tools, requests[1].tools);
-  assert.match(JSON.stringify(requests[1].input), /Fixture completed/);
+  assert.equal(helper.reasoning?.effort, "low");
+  assert.ok(main.tools?.length);
+  assert.deepEqual(main.tools, helper.tools);
+  assert.match(JSON.stringify(helper.input), /Fixture completed/);
   console.log({ requests: requests.length, booked, cached, note });
 } finally {
-  await instance.dispose();
+  await waitForExit(child, { signal: "SIGTERM" });
   provider.closeAllConnections();
   provider.close();
   rmSync(home, { recursive: true, force: true });
