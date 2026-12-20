@@ -33,3 +33,25 @@ clip on the original message. Send a new turn during synthesis and switch branch
 Check SKIP, explicit voice, failure and Stop, then inspect replay for one original
 answer and only explicit voice transcripts. Check notification and readout settings.
 Repeat on Android where available. Transport tests cannot establish device playback.
+
+## Cache checks
+
+Pi 1.10.0 uses sessionId both for routing and, in Codex Responses, WebSocket
+state. The helper passes no sessionId, disables continuation and retains Pi's
+default cacheRetention resolution (including PI_CACHE_RETENTION). Only for the
+same provider and model, it copies an observed Responses prompt_cache_key onto
+the outgoing payload. It never supplies a previous response ID. The fixture
+compares instructions, complete input prefix, tools, retention and cache key,
+then checks 20 simulated cached tokens out of 30 input tokens in the helper row.
+
+[OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) requires
+a matching rendered prefix. Reasoning effort and provider tool policy can
+affect that prefix. [Anthropic](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+documents that changing tool_choice invalidates message blocks even when system
+and tool blocks remain eligible. [Gemini](https://ai.google.dev/gemini-api/docs/caching)
+uses implicit caching on eligible models. A parallel request may precede cache
+population. For an approved live benchmark, repeat a fixed synthetic long task,
+measure elapsed time to first text delta from stream creation and compare median
+and p95 against cold runs, grouped by provider, model and effort. Compare
+cachedInput/input per helper job and account for cache writes. Record only
+timings and token counts. Never log prompts, payloads, keys or session IDs.

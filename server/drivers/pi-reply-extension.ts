@@ -16,12 +16,17 @@ const supported = new Set(["openai-responses", "openai-codex-responses", "anthro
 const piSdk = "@earendil-works/pi-coding-agent";
 
 export async function generateReply(ctx: Context, snapshot: unknown[], instruction: string, modelId: string | undefined,
-  reasoning: string, signal: AbortSignal, convert: (messages: unknown[]) => unknown[]) {
+  reasoning: string, signal: AbortSignal, convert: (messages: unknown[]) => unknown[], cacheKey?: string) {
   const split = modelId?.indexOf("/") ?? -1;
   const model = modelId ? ctx.modelRegistry.find(modelId.slice(0, split), modelId.slice(split + 1)) : ctx.model;
   if (!model || !supported.has(model.api) || signal.aborted) return {};
   const messages = [...convert(snapshot), { role: "user", content: instruction, timestamp: Date.now() }];
+  // Pi 1.10 also keys transport and continuation state by sessionId. Reuse only
+  // the wire cache hint observed on this exact model's original request.
+  const reuseKey = cacheKey && model.provider === ctx.model?.provider && model.id === ctx.model.id
+    && (model.api === "openai-responses" || model.api === "openai-codex-responses");
   const result = await ctx.modelRegistry.streamSimple(model, { messages }, {
+    ...(reuseKey ? { onPayload: (payload: Record<string, unknown>) => ({ ...payload, prompt_cache_key: cacheKey }) } : {}),
     reasoning, signal, toolChoice: "none", disableContinuation: true, maxTokens: 512,
   }).result();
   const text = result.stopReason === "stop" && result.content.every(part => part.type === "text" || part.type === "thinking")
@@ -34,6 +39,12 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
   let socket: Socket | undefined;
   let snapshot: unknown[] = [];
   let context: Context | undefined;
+  let cacheKey: string | undefined;
+  pi.on("before_provider_request", event => {
+    if (!socket || socket.destroyed) return;
+    const payload = event?.payload as { prompt_cache_key?: unknown } | undefined;
+    cacheKey = typeof payload?.prompt_cache_key === "string" ? payload.prompt_cache_key : undefined;
+  });
   pi.on("agent_start", () => {
     socket = undefined;
     snapshot = [];
@@ -51,11 +62,11 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
       if (!buffer.endsWith("\n")) return;
       try {
         const { task, model, effort, timeoutMs } = JSON.parse(buffer);
-        const ctx = context, messages = snapshot;
+        const ctx = context, messages = snapshot, key = cacheKey;
         if (!ctx || !messages.length || channel !== socket) return channel.end("{}\n");
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
         const { convertToLlm } = await import(piSdk);
-        const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm);
+        const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm, key);
         channel.end(JSON.stringify(result) + "\n");
       } catch { channel.destroy(); }
     });
@@ -63,6 +74,7 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
   pi.on("context_with_system", (event, ctx) => {
     if (!socket || socket.destroyed || !Array.isArray(event?.messages)) return;
     try {
+      cacheKey = undefined;
       snapshot = structuredClone(event.messages);
       context = ctx as Context;
     } catch { snapshot = []; }
