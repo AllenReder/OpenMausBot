@@ -3,7 +3,7 @@ import type { TurnUsage } from "./pi-usage.ts";
 import type { prefixComparison } from "./pi-reply-wire.ts";
 
 export type ReplyStatus = "trigger" | "unsupported" | "filtered" | "skip" | "invalid" | "timeout" | "budget" | "error" |
-  "main-started" | "main-ended" | "cancelled" | "sent" | "usage" | "tts-unavailable" | "tts-error" | "prefix" | "duplicate";
+  "main-started" | "main-ended" | "cancelled" | "sent" | "usage" | "tts-unavailable" | "tts-error" | "prefix";
 const fields: (keyof ReturnType<typeof prefixComparison>)[] = [
   "mainSystemBytes", "helperSystemBytes", "sameSystem", "mainTools", "helperTools", "mainToolBytes", "helperToolBytes",
   "sameTools", "mainItems", "helperItems", "mainInputBytes", "helperInputBytes", "samePrefix", "keyPresent", "sameKey", "sameRetention",

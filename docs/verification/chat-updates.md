@@ -38,23 +38,33 @@ Automations, rooms, managed hosted models and other engines are excluded.
 
 ## Offline checks
 
-Run with Pi 1.10.0 on macOS and a synthetic loopback Responses server.
+Run with Pi 1.10.0 on macOS and synthetic loopback Responses and Chat Completions servers.
 
 ```sh
-node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates
+node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates --races
 node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates --voice
 node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates --chat --races
 ```
 
 The script creates a temporary home and host, sends a message via the bot API,
 reads a synthetic file with Pi and checks history, usage and cache prefix integrity.
-The second run also verifies only the final answer gets one derived clip.
-The third uses Chat Completions and exercises main-first, timeout, SKIP,
-terminal-only, substantive text before a tool and rejected tool calls.
-The acknowledgement starts in parallel with the first provider request.
-Only a successfully delivered acknowledgement can cause a short matching
-first opening to be held until a tool actually starts. The original Pi words
-remain in native history and the server's replay projection after restart.
+The first and third runs exercise the real Pi adapters at /v1/responses and
+/v1/chat/completions. Both check main-first and helper-first races, mixed text
+and calls in either order, timeouts, late results, truncation, invalid arguments
+and SKIP. A temporary Pi extension delays a real read and signals when it starts.
+The Chat Completions run also interleaves content with split arguments, puts
+both in a single chunk, and returns a forbidden tool call to a helper.
+The server checks that only helpers send tool_choice=none. The second run
+verifies only the final answer gets one derived clip.
+
+Generation starts alongside the first provider request. The host holds the
+candidate until Pi's first assistant message_end confirms toolUse with complete
+calls and no visible text. Main text streams immediately and always wins.
+A later candidate must arrive before its original deadline while at least one
+call in that first batch is running. Nothing waits for it. Errors, cancellation,
+steering and subsequent steps discard a pending candidate. Older saved opening
+anchors are still readable for replay. New messages never hide main text.
+
 Use OMB_PI_REPLY_DIAGNOSTICS=1 on an isolated host for turn/step prefix checks
 as described in the voice note guide. Delayed requests for older steps skip.
 Vitest suites chat-updates and reply-wire cover server storage, replay and Companion.

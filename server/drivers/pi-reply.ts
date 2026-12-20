@@ -22,10 +22,9 @@ export interface ReplyPolicy {
 export type ReplyRequest = (options: ReplyOptions, task: string, job?: ReplyJob) => Promise<string | undefined>;
 export interface ChatUpdateTurn {
   ready(kind: UpdateKind, request: ReplyRequest): void;
-  acknowledged(): boolean;
+  firstTools(running: () => boolean): void;
   mainText(): void;
-  toolStarted(): void;
-  hideOpening(text: string): boolean;
+  cancelPending(): void;
   end(): void;
 }
 
@@ -83,6 +82,7 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
       return;
     }
     if (step && (ready === "progress" || ready === "acknowledge")) {
+      if (ready === "progress" && pending?.job === "acknowledge") cancelUpdate();
       if (!settled) update?.(ready, requestAt(step));
       return;
     }

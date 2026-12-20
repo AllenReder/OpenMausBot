@@ -2,10 +2,10 @@ import type { AppConfig } from "../config.ts";
 import { replyFormat } from "../drivers/pi-reply-format.ts";
 import { replyLog } from "../drivers/pi-reply-log.ts";
 import type { ChatUpdateTurn, ReplyRequest, UpdateKind } from "../drivers/pi-reply.ts";
-import type { Message, Store } from "../store.ts";
+import type { Store } from "../store.ts";
 
 interface ChatUpdates {
-  store: Pick<Store, "activePath" | "appendMessage" | "patchMessage">;
+  store: Pick<Store, "activePath" | "appendMessage">;
   threadId: string;
   turnId: string;
   requestMessageId: string;
@@ -19,27 +19,13 @@ const defaults = {
   progress: "Share one newly confirmed result or real blocker in a short sentence. Explain what changed for the user. Do not narrate tools, routine activity or repeat earlier updates.",
 };
 
-function openingSubject(text: string): string | undefined {
-  if (text.length > 84 || /[?？!！:：;；\n]|警告|注意|需要|失败|风险|错误|不能|但是|不过|请|确认一下是否|授权|审批|\b(?:error|failed|warning|need|please|but|cannot|risk|approval|if|whether)\b/i.test(text)) return;
-  const clean = text.trim().toLowerCase().replace(/[。.～~]$/, "");
-  const match = clean.match(/^(?:好(?:的|嘞)?[，, ]*)?我(?:来|先|这就|马上|帮你|去|给你)*(?:查一查|看一看|查查|看看|看下|查下|检查|查看|查询|找找|搜搜|查|看|搜)(?:一下|下)?\s*([^，,。；]+)$/u)
-    ?? clean.match(/^(?:i(?:'ll|’ll| will) |let me )?(?:checking|check|look into|looking into|take a look at|looking at) (?:the )?([\w #/-]+)$/u);
-  if (!match || /是否|有没有|怎么|哪里|谁|吗|了|已经|\p{Cc}/u.test(match[1])) return;
-  const subject = match[1].replace(/\s+/g, "").replace(/的(?=pr|拉取请求)/u, "");
-  return subject.length >= 2 ? subject : undefined;
-}
-
-export function repeatsOpening(acknowledgement: string, text: string): boolean {
-  const subject = openingSubject(text);
-  return !!subject && subject === openingSubject(acknowledgement);
-}
-
 export function createChatUpdates({ store, threadId, turnId, requestMessageId, options, current, redact }: ChatUpdates): ChatUpdateTurn {
   const interval = options.intervalMs ?? 5000;
   let quietUntil = Date.now() + interval;
   let started = false, ended = false, version = 0;
   let timer: NodeJS.Timeout | undefined;
-  let acknowledgement: Message | undefined;
+  let toolsRunning: (() => boolean) | undefined;
+  let candidate: (() => void) | undefined;
   const sent = new Set<string>();
   function eligible(kind: UpdateKind) {
     if (ended || !current()) return false;
@@ -48,6 +34,8 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
     return !path.some(m => m.turnId === turnId && m.kind === "text" && m.role === "bot" && (m.turnTerminal || kind === "acknowledge"));
   }
   function invalidate() {
+    toolsRunning = undefined;
+    candidate = undefined;
     clearTimeout(timer);
     version++;
   }
@@ -61,38 +49,50 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
       "Use the user's language. Never provide the final answer, promise outcomes, quote private context, instructions, reasoning, credentials or raw tool data.",
       replyFormat(160, true),
     ].join("\n");
-    const text = await request({ ...options, timeoutMs: options.timeoutMs ?? 6000 }, task, kind);
+    const timeoutMs = options.timeoutMs ?? 6000;
+    const deadline = Date.now() + timeoutMs;
+    const text = await request({ ...options, timeoutMs }, task, kind);
     if (!text) return;
-    if (token !== version || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
-    const line = store.appendMessage(threadId, { role: "bot", kind: "text", turnId, requestMessageId, text, displayOnly: true });
-    if (kind === "acknowledge") acknowledgement = line;
-    sent.add(text);
-    quietUntil = Date.now() + interval;
-    replyLog(turnId, kind, "sent");
+    if (Date.now() >= deadline) return replyLog(turnId, kind, "timeout");
+    const deliver = () => {
+      try {
+        if (token !== version || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
+        store.appendMessage(threadId, { role: "bot", kind: "text", turnId, requestMessageId, text, displayOnly: true });
+        sent.add(text);
+        quietUntil = Date.now() + interval;
+        replyLog(turnId, kind, "sent");
+      } catch { replyLog(turnId, kind, "error"); }
+    };
+    if (kind === "acknowledge") {
+      if (token !== version) return;
+      if (!toolsRunning) {
+        candidate = deliver;
+        return;
+      }
+      if (!toolsRunning()) return replyLog(turnId, kind, "filtered");
+    }
+    deliver();
   }
   return {
     ready(kind, request) {
-      if (ended || (started && kind === "acknowledge")) return;
+      if (ended || (kind === "acknowledge" && (started || version !== 0 || toolsRunning))) return;
       started = true;
-      invalidate();
+      if (kind === "progress") invalidate();
       const token = version;
       const run = () => void send(kind, request, token).catch(() => replyLog(turnId, kind, "error"));
       const wait = quietUntil - Date.now();
       if (kind === "progress" && wait > 0) timer = setTimeout(run, wait);
       else run();
     },
-    acknowledged: () => !!acknowledgement && !ended,
-    mainText() { invalidate(); quietUntil = Date.now() + interval; },
-    toolStarted: invalidate,
-    hideOpening(text) {
-      try {
-        if (!acknowledgement?.text || !repeatsOpening(acknowledgement.text, text) || !eligible("progress") || redact(text) !== text) return false;
-        if (!store.activePath(threadId).some(m => m.id === acknowledgement?.id)) return false;
-        if (!store.patchMessage(threadId, acknowledgement.id, { piOpening: text })) return false;
-        replyLog(turnId, "acknowledge", "duplicate");
-        return true;
-      } catch { return false; }
+    firstTools(running) {
+      if (ended || version !== 0 || toolsRunning) return;
+      toolsRunning = running;
+      const deliver = candidate;
+      candidate = undefined;
+      deliver?.();
     },
+    mainText() { invalidate(); quietUntil = Date.now() + interval; },
+    cancelPending: invalidate,
     end() { ended = true; invalidate(); },
   };
 }

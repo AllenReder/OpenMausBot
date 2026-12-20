@@ -2,6 +2,7 @@
 // (`pi --mode rpc`), not ACP. pi is BYOK and reads auth.json from its agent folder itself, so this driver
 // holds no key; resumeCursor is pi's `sessionFile` (launched with --session). A conversation's process is kept between
 // its turns (pi-warm.ts) and can be started before its first message (prestart).
+import { firstToolBatch } from "./pi-first-tools.ts";
 import { openPiReply, type ChatUpdateTurn } from "./pi-reply.ts";
 import { readFileSync } from "node:fs";
 
@@ -199,8 +200,12 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let assistantStarted = false;
       let updates: ChatUpdateTurn | undefined;
       let firstAssistant = true;
-      let holding = false;
-      let openingHasTool = false;
+      let firstBatch: ReturnType<typeof firstToolBatch>;
+      const cancelPending = () => {
+        firstBatch = undefined;
+        updates?.cancelPending();
+        replies?.cancelUpdate();
+      };
       const streamText = (delta: string) => emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta });
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -230,14 +235,19 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
       const send = (obj: Record<string, unknown>) => proc.send(obj);
 
-      const flushAssistantText = (toolStarted = false) => {
+      const appendText = (delta: string) => {
+        if (delta.trim() && !assistantStarted) {
+          assistantStarted = true;
+          firstBatch = undefined;
+          replies?.cancelUpdate("main-started");
+        }
+        if (delta.trim()) updates?.mainText();
+        assistantText += delta;
+        streamText(delta);
+      };
+      const flushAssistantText = () => {
         const text = assistantText;
         assistantText = "";
-        if (holding) {
-          holding = false;
-          if (toolStarted && openingHasTool && updates?.hideOpening(text)) return;
-          if (text) streamText(text);
-        }
         if (!text.trim()) return;
         emit({ ...base(threadId, turnId), type: "item.completed", itemType: "assistant_text", text });
       };
@@ -341,27 +351,15 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             const e = evt.assistantMessageEvent;
             if (!e) return;
             if (e.type === "text_delta" && typeof e.delta === "string") {
-              if (e.delta && !assistantStarted) {
-                assistantStarted = true;
-                holding = firstAssistant && !!updates?.acknowledged();
-                replies?.cancelUpdate("main-started");
-              }
-              if (e.delta) updates?.mainText();
-              assistantText += e.delta;
-              if (!holding) streamText(e.delta);
-              else if (assistantText.length > 84 || /[?？!！\n]/u.test(assistantText)) {
-                holding = false;
-                streamText(assistantText);
-              }
+              appendText(e.delta);
             } else if (e.type === "thinking_delta" && typeof e.delta === "string") {
               emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "reasoning_text", delta: e.delta });
             }
             return;
           }
           case "tool_execution_start": {
-            updates?.toolStarted();
-            replies?.cancelUpdate();
-            flushAssistantText(true);
+            if (!firstBatch?.start(evt.toolCallId)) cancelPending();
+            flushAssistantText();
             firstAssistant = false;
             emit({
               ...base(threadId, turnId),
@@ -375,6 +373,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            if (firstBatch && !firstBatch.end(evt.toolCallId)) cancelPending();
             assistantStarted = false;
             emit({
               ...base(threadId, turnId),
@@ -460,13 +459,15 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "message_end": {
             if (evt.message?.role !== "assistant") return;
-            const usedTool = ["toolUse", "tool_use", "tool_calls"].includes(evt.message.stopReason ?? "");
-            openingHasTool = firstAssistant && usedTool;
-            firstAssistant = false;
-            if (holding && !usedTool) {
-              holding = false;
-              streamText(assistantText);
-            }
+            if (firstAssistant) {
+              firstAssistant = false;
+              const content = evt.message.content;
+              const finalText = Array.isArray(content) ? content.filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("") : "";
+              if (finalText.startsWith(assistantText) && finalText.length > assistantText.length) appendText(finalText.slice(assistantText.length));
+              firstBatch = updates && !assistantStarted ? firstToolBatch(evt.message) : undefined;
+              if (firstBatch) updates?.firstTools(firstBatch.running);
+              else cancelPending();
+            } else if (firstBatch) cancelPending();
             runUsage.add(evt.message.usage);
             const call = piMessageUsage(evt.message.usage);
             if (!call) return;
@@ -488,6 +489,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             if (settled || !promptAnswered) return;
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
+            if (firstAssistant || firstBatch) cancelPending();
+            firstAssistant = false;
             const sr = evt.message?.stopReason;
             runUsage.endTurn(evt.usage ?? evt.message?.usage);
             // toolUse: pi ran a tool and auto-continues; the next turn_end carries the outcome.
@@ -502,6 +505,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "turn_start":
           case "agent_start": {
+            if (firstBatch) cancelPending();
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
             return;
@@ -511,7 +515,12 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             // fork sets isTerminal: false while maintenance or async delivery is scheduled.
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
-            if (evt.isTerminal === false || evt.willRetry === true || !promptAnswered) return;
+            if (!promptAnswered) return;
+            if (evt.isTerminal === false || evt.willRetry === true) {
+              firstAssistant = false;
+              cancelPending();
+              return;
+            }
             cleanEnd = true;
             finishRun();
             return;

@@ -1,3 +1,4 @@
+import { firstToolBatch } from "./pi-first-tools.ts";
 import { expect, it, vi } from "vitest";
 import { generateReply } from "./pi-reply-extension.ts";
 import { parseStoredConfig } from "../config.ts";
@@ -60,4 +61,37 @@ it("rejects a Chat Completions tool call and never continues it", async () => {
   const result = await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m);
   expect(result.text).toBeUndefined();
   expect(streamSimple).toHaveBeenCalledTimes(1);
+});
+
+it("accepts only complete, textless Pi tool responses", () => {
+  const call = { type: "toolCall", name: "read", id: "one", arguments: {} };
+  const second = { ...call, id: "two" };
+  const batch = firstToolBatch({ stopReason: "toolUse", content: [{ type: "thinking" }, call, second] })!;
+  expect(batch.running()).toBe(false);
+  expect(batch.start("one")).toBe(true);
+  expect(batch.start("two")).toBe(true);
+  expect(batch.end("two")).toBe(true);
+  expect(batch.running()).toBe(true);
+  expect(batch.end("one")).toBe(false);
+  expect(batch.running()).toBe(false);
+  for (const stopReason of ["stop", "length", "aborted", "error", undefined]) {
+    expect(firstToolBatch({ stopReason, content: [call] })).toBeUndefined();
+  }
+  for (const content of [undefined, [], [call, call], [call, { type: "text", text: "Wait" }],
+    [{ ...call, argumentsError: "invalid" }], [{ ...call, arguments: [] }], [{ ...call, name: "" }], [{ ...call, id: "" }]]) {
+    expect(firstToolBatch({ stopReason: "toolUse", content })).toBeUndefined();
+  }
+});
+
+it("requires an explicit no-tools choice on the actual Completions payload", async () => {
+  const model = { api: "openai-completions", provider: "fixture", id: "main" };
+  const streamSimple = vi.fn((_model: unknown, _context: unknown, opts: Record<string, unknown>) => {
+    const guard = opts.onPayload as (body: object) => object;
+    expect(() => guard({})).toThrow("Unsafe tool choice");
+    expect(() => guard({ tool_choice: "auto" })).toThrow("Unsafe tool choice");
+    expect(guard({ tool_choice: "none" })).toEqual({ tool_choice: "none" });
+    return { result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "SAY: Ready." }] }) };
+  });
+  const ctx = { model, modelRegistry: { streamSimple, find: () => undefined } };
+  expect((await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m)).text).toBe("SAY: Ready.");
 });

@@ -8,7 +8,7 @@ import { Store } from "../store.ts";
 import { threadWaitState } from "../wait-thread.ts";
 import { titleConversationExcerpt } from "../thread-title.ts";
 import { messagePages } from "./message-pages.ts";
-import { createChatUpdates, repeatsOpening } from "./chat-updates.ts";
+import { createChatUpdates } from "./chat-updates.ts";
 import { turnReply } from "./brief.ts";
 
 const selection = () => ({ instanceId: "fixture", model: "fixture/main" });
@@ -26,13 +26,16 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("persists ordered native bubbles across restart and pagination without semantic effects", async () => {
-  const { store, bot, threadId, question, update } = fixture();
+  const { store, bot, threadId, question, turn, update } = fixture();
   const now = Date.now();
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   const ask = vi.fn().mockResolvedValueOnce("Acknowledgedfixture").mockResolvedValueOnce("Progressfixture");
   update("acknowledge", ask);
   update("acknowledge", ask);
   await setImmediate();
+  expect(store.activePath(threadId).some(m => m.displayOnly)).toBe(false);
+  turn.firstTools(() => false);
+  expect(store.activePath(threadId).at(-1)?.text).toBe("Acknowledgedfixture");
   update("acknowledge", ask);
   update("progress", ask);
   expect(ask).toHaveBeenCalledTimes(1);
@@ -63,11 +66,12 @@ it("persists ordered native bubbles across restart and pagination without semant
 });
 
 it.each(["stop", "branch", "answer", "new message", "skip", "secret", "timeout"])("drops updates after %s", async mode => {
-  const { store, threadId, question, current, update } = fixture();
+  const { store, threadId, question, current, turn, update } = fixture();
   update("acknowledge", async () => {
     if (mode === "timeout") throw new Error("timeout");
     return mode === "skip" ? undefined : mode;
   });
+  turn.firstTools(() => true);
   if (mode === "stop") current.mockReturnValue(false);
   if (mode === "branch") store.branchMessage(threadId, question.id, "Changed");
   if (mode === "new message") store.appendMessage(threadId, { role: "user", kind: "text", text: "Next" });
@@ -76,27 +80,35 @@ it.each(["stop", "branch", "answer", "new message", "skip", "secret", "timeout"]
   expect(store.messagesFor(threadId).some(line => line.displayOnly)).toBe(false);
 });
 
-it("keeps the original assistant opening for replay and the acknowledgement for clients", async () => {
-  const { threadId, turn, question } = fixture();
-  const main = "我先查一下 Easydict 的 PR。";
-  await turn.ready("acknowledge", async () => "我来看看 Easydict PR。");
-  await setImmediate();
-  expect(turn.acknowledged()).toBe(true);
-  expect(turn.hideOpening(main)).toBe(true);
+it("reads historical openings without exposing their replay field to clients", () => {
+  const { threadId, question, store: writer } = fixture();
+  const main = "Original opening";
+  writer.appendMessage(threadId, { role: "bot", kind: "text", text: "Legacy note", displayOnly: true, piOpening: main, turnId });
   const store = new Store(selection);
   const path = store.activePath(threadId);
   expect(path.at(-1)?.parentId).toBe(question.id);
   expect(path.map(modelLine).filter(isContextMessage).map(contextText).slice(-2)).toEqual(["Question", main]);
   const visible = messagePages(store).messagePage(threadId, 2).messages.at(-1);
-  expect(visible).toMatchObject({ text: "我来看看 Easydict PR。", displayOnly: true });
+  expect(visible).toMatchObject({ text: "Legacy note", displayOnly: true });
   expect(visible).not.toHaveProperty("piOpening");
   store.branchMessage(threadId, question.id, "Different request");
   expect(store.activePath(threadId).map(modelLine).map(contextText)).not.toContain(main);
 });
 
-it.each(["我先查一下其他项目。", "我先查一下 Easydict 的 PR？", "我需要你批准。", "查不到这个 PR。", "有风险，先别合并。",
-  "我查了 Easydict PR，测试通过。", "Checking the example failed.", "Please approve access."])("preserves uncertain text %s", text => {
-  expect(repeatsOpening("我来看看 Easydict PR。", text)).toBe(false);
+it.each(["running", "idle", "closed", "cancelled", "text", "timeout"])("handles a pending candidate when %s", async scenario => {
+  vi.useFakeTimers();
+  const { turn, store, threadId } = fixture();
+  let resolve!: (text: string) => void;
+  turn.ready("acknowledge", () => new Promise(done => { resolve = done; }));
+  turn.firstTools(() => scenario !== "idle");
+  if (scenario === "closed") turn.cancelPending();
+  if (scenario === "cancelled") turn.end();
+  if (scenario === "text") turn.mainText();
+  if (scenario === "timeout") await vi.advanceTimersByTimeAsync(6001);
+  resolve("On it.");
+  await vi.advanceTimersByTimeAsync(0);
+  turn.firstTools(() => true);
+  expect(store.activePath(threadId).filter(m => m.displayOnly)).toHaveLength(scenario === "running" ? 1 : 0);
 });
 
 it("delays the latest confirmed result and cancels on tool start, text and settlement", async () => {
@@ -106,7 +118,7 @@ it("delays the latest confirmed result and cancels on tool start, text and settl
   turn.ready("progress", ask);
   await vi.advanceTimersByTimeAsync(4999);
   expect(ask).not.toHaveBeenCalled();
-  turn.toolStarted();
+  turn.cancelPending();
   await vi.advanceTimersByTimeAsync(2000);
   expect(ask).not.toHaveBeenCalled();
   turn.mainText();
@@ -131,6 +143,6 @@ it("drops a late acknowledgement as soon as main text starts", async () => {
   turn.ready("acknowledge", async () => "Checking the example.");
   turn.mainText();
   await setImmediate();
-  expect(turn.acknowledged()).toBe(false);
+  turn.firstTools(() => true);
   expect(store.activePath(threadId).some(m => m.displayOnly)).toBe(false);
 });
