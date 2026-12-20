@@ -2,7 +2,7 @@ import { isAssistantText } from "../assistant-text.ts";
 import { createHash } from "node:crypto";
 import { contextWindowFor, lastContextReading } from "../context-budget.ts";
 import { DEFAULT_REBUILD_BYTES, replayToolCalls, selectReplay } from "../context-rebuild.ts";
-import { Handoffs, isContextMessage, type ContextMessage } from "../delta-context.ts";
+import { Handoffs, modelLine, isContextMessage, type ContextMessage } from "../delta-context.ts";
 import type { CodexSessionRoute } from "../drivers/codex-catalog.ts";
 import { isFreshStart, sinceFreshStart } from "../fresh-start.ts";
 import { resumePlan } from "../resume-plan.ts";
@@ -89,7 +89,7 @@ export function latestCompaction(messages: readonly Message[]) {
 
 export function createSessionHandoffs(store: Store) {
   return new Handoffs({
-    order: (threadId) => sinceFreshStart(store.activePath(threadId)).filter(isContextMessage).map((m) => m.id),
+    order: (threadId) => sinceFreshStart(store.activePath(threadId)).map(modelLine).filter(isContextMessage).map((m) => m.id),
     read: (botId, threadId, instanceId) => store.taskByThread(botId, threadId)?.handedMessages?.[instanceId],
     write: (botId, threadId, instanceId, state) => store.setHandedMessages(botId, threadId, instanceId, state),
     invalidate: (botId, threadId, instanceId, session) => {
@@ -98,7 +98,7 @@ export function createSessionHandoffs(store: Store) {
       const next = { ...cursors }; delete next[instanceId];
       store.patchTask(botId, threadId, { resumeCursors: next });
     },
-    replies: (threadId, turnId) => store.activePath(threadId)
+    replies: (threadId, turnId) => store.activePath(threadId).map(modelLine)
       .filter((m) => isAssistantText(m) && !m.from && m.turnId === turnId).map((m) => m.id),
   });
 }

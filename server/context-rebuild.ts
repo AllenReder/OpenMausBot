@@ -1,4 +1,4 @@
-import { isContextMessage } from "./delta-context.ts";
+import { modelLine, isContextMessage } from "./delta-context.ts";
 import { escapeNotes } from "./peer-provenance.ts";
 import { redactSecretsInText } from "./redact.ts";
 import { replayToolHistoryEnabled } from "./replay-settings.ts";
@@ -102,7 +102,7 @@ export function replayToolCalls(
   const calls: ReplayToolCall[] = [];
   let afterId: string | undefined;
   for (const m of messages) {
-    if (isContextMessage(m)) afterId = m.id;
+    if (isContextMessage(modelLine(m))) afterId = m.id;
     else if (afterId !== undefined && m.kind === "activity" && m.tool?.itemId) {
       const tool = m.tool;
       calls.push({ afterId, get text() { return toolReplayLine(tool); } });

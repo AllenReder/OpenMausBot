@@ -42,7 +42,7 @@ default cacheRetention resolution (including PI_CACHE_RETENTION). Only for the
 same provider and model, it copies an observed Responses prompt_cache_key onto
 the outgoing payload. It never supplies a previous response ID. The fixture
 compares instructions, complete input prefix, tools, retention and cache key,
-then checks 20 simulated cached tokens out of 30 input tokens in the helper row.
+then checks simulated cache reads against the helper ledger row.
 
 [OpenAI](https://developers.openai.com/api/docs/guides/prompt-caching) requires
 a matching rendered prefix. Reasoning effort and provider tool policy can
@@ -55,3 +55,23 @@ measure elapsed time to first text delta from stream creation and compare median
 and p95 against cold runs, grouped by provider, model and effort. Compare
 cachedInput/input per helper job and account for cache writes. Record only
 timings and token counts. Never log prompts, payloads, keys or session IDs.
+
+## Inspecting a provider step
+
+Use `--chat` with the same script for Pi's openai-completions adapter. Both
+fixtures use the host's full tool menu, long synthetic identity and input.
+The loopback server compares actual wire objects. Its artificial usage scales
+with serialized bytes and exercises cache reads and Chat Completions cache
+writes. These numbers test accounting only. The ledger's input includes fresh,
+cache-read and cache-write tokens. Never add cachedInput to it again.
+
+The host emits [pi-reply] events with a short turn correlation tag and job.
+For one normal, approved test turn start the host with
+`OMB_PI_REPLY_DIAGNOSTICS=1`. Compare the main and helper usage at the same
+turn and step. Look for sameSystem, sameTools, samePrefix, sameRetention,
+keyPresent and sameKey. No prompt, key, session ID or content hash is logged.
+The check compares Pi's before_provider_request with the helper's onPayload
+before transport. It cannot see a gateway's subsequent tool processing or pricing.
+If counts differ despite equal prefixes, compare the gateway's per-request
+accounting and treatment of tool_choice=none. Do not enable tools to improve
+cache reuse. Disable diagnostics after the check.

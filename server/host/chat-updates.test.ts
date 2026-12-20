@@ -1,14 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { setImmediate } from "node:timers/promises";
 import { parseStoredConfig } from "../config.ts";
-import { contextText, isContextMessage } from "../delta-context.ts";
+import { contextText, isContextMessage, modelLine } from "../delta-context.ts";
 import { readMessageText, recallMessages, searchMessages } from "../message-db.ts";
 import { reviewTranscript } from "../skill-review.ts";
 import { Store } from "../store.ts";
 import { threadWaitState } from "../wait-thread.ts";
 import { titleConversationExcerpt } from "../thread-title.ts";
 import { messagePages } from "./message-pages.ts";
-import { createChatUpdates } from "./chat-updates.ts";
+import { createChatUpdates, repeatsOpening } from "./chat-updates.ts";
 import { turnReply } from "./brief.ts";
 
 const selection = () => ({ instanceId: "fixture", model: "fixture/main" });
@@ -21,9 +21,9 @@ function fixture() {
   const current = vi.fn(() => true);
   const options = parseStoredConfig({ chatUpdates: { enabled: true, intervalMs: 5000, acknowledgementPrompt: "Warm", progressPrompt: "Direct" } }).chatUpdates!;
   const update = createChatUpdates({ store, threadId, turnId, requestMessageId: question.id, options, current, redact: s => s.replace("secret", "***") });
-  return { store, bot, threadId, question, update, current };
+  return { store, bot, threadId, question, turn: update, update: update.ready, current };
 }
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("persists ordered native bubbles across restart and pagination without semantic effects", async () => {
   const { store, bot, threadId, question, update } = fixture();
@@ -74,4 +74,63 @@ it.each(["stop", "branch", "answer", "new message", "skip", "secret", "timeout"]
   if (mode === "answer") store.appendMessage(threadId, { role: "bot", kind: "text", text: "Answered", turnId });
   await setImmediate();
   expect(store.messagesFor(threadId).some(line => line.displayOnly)).toBe(false);
+});
+
+it("keeps the original assistant opening for replay and the acknowledgement for clients", async () => {
+  const { threadId, turn, question } = fixture();
+  const main = "我先查一下 Easydict 的 PR。";
+  await turn.ready("acknowledge", async () => "我来看看 Easydict PR。");
+  await setImmediate();
+  expect(turn.acknowledged()).toBe(true);
+  expect(turn.hideOpening(main)).toBe(true);
+  const store = new Store(selection);
+  const path = store.activePath(threadId);
+  expect(path.at(-1)?.parentId).toBe(question.id);
+  expect(path.map(modelLine).filter(isContextMessage).map(contextText).slice(-2)).toEqual(["Question", main]);
+  const visible = messagePages(store).messagePage(threadId, 2).messages.at(-1);
+  expect(visible).toMatchObject({ text: "我来看看 Easydict PR。", displayOnly: true });
+  expect(visible).not.toHaveProperty("piOpening");
+  store.branchMessage(threadId, question.id, "Different request");
+  expect(store.activePath(threadId).map(modelLine).map(contextText)).not.toContain(main);
+});
+
+it.each(["我先查一下其他项目。", "我先查一下 Easydict 的 PR？", "我需要你批准。", "查不到这个 PR。", "有风险，先别合并。",
+  "我查了 Easydict PR，测试通过。", "Checking the example failed.", "Please approve access."])("preserves uncertain text %s", text => {
+  expect(repeatsOpening("我来看看 Easydict PR。", text)).toBe(false);
+});
+
+it("delays the latest confirmed result and cancels on tool start, text and settlement", async () => {
+  vi.useFakeTimers();
+  const { turn, store, threadId } = fixture();
+  const ask = vi.fn(async () => "Updated.");
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(4999);
+  expect(ask).not.toHaveBeenCalled();
+  turn.toolStarted();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(ask).not.toHaveBeenCalled();
+  turn.mainText();
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(1000);
+  turn.mainText();
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(ask).not.toHaveBeenCalled();
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ask).toHaveBeenCalledTimes(1);
+  turn.ready("progress", ask);
+  await vi.advanceTimersByTimeAsync(3000);
+  turn.end();
+  await vi.advanceTimersByTimeAsync(10000);
+  expect(ask).toHaveBeenCalledTimes(1);
+  expect(store.activePath(threadId).filter(line => line.displayOnly)).toHaveLength(1);
+});
+
+it("drops a late acknowledgement as soon as main text starts", async () => {
+  const { turn, store, threadId } = fixture();
+  turn.ready("acknowledge", async () => "Checking the example.");
+  turn.mainText();
+  await setImmediate();
+  expect(turn.acknowledged()).toBe(false);
+  expect(store.activePath(threadId).some(m => m.displayOnly)).toBe(false);
 });

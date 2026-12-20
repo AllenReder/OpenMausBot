@@ -10,7 +10,7 @@ In the test host's config.json add a top-level object, then restart that host.
     "progressPrompt": "",
     "effort": "low",
     "timeoutMs": 6000,
-    "intervalMs": 45000
+    "intervalMs": 5000
   }
 }
 ```
@@ -21,7 +21,11 @@ with the entire system prompt, tool definitions, tool output and conversation.
 By default both requests use the active model and the same cache policy as
 [selective voice notes](smart-voice.md). Effort accepts low, medium or high.
 Timeout is 500–30000 ms. The progress interval of 5000–600000 ms is a minimum.
-Only new tool results qualify. Ordinary direct human turns are eligible.
+The default is 5000 ms. A saved 45000 still means 45 seconds. To test the
+new timing set intervalMs to 5000 or omit it in the isolated host.
+Only new tool results qualify. Text from the main model and delivered bubbles
+restart the quiet period. A pending result is superseded on tool start, a
+newer step, steering or settlement. There is no periodic polling. Ordinary direct human turns are eligible.
 Automations, rooms, managed hosted models and other engines are excluded.
 
 ## Offline checks
@@ -31,11 +35,20 @@ Run with Pi 1.10.0 on macOS and a synthetic loopback Responses server.
 ```sh
 node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates
 node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates --voice
+node --experimental-strip-types scripts/verify-pi-reply.ts "$(command -v pi)" --updates --chat --races
 ```
 
 The script creates a temporary home and host, sends a message via the bot API,
 reads a synthetic file with Pi and checks history, usage and cache prefix integrity.
 The second run also verifies only the final answer gets one derived clip.
+The third uses Chat Completions and exercises main-first, timeout, SKIP,
+terminal-only, substantive text before a tool and rejected tool calls.
+The acknowledgement starts in parallel with the first provider request.
+Only a successfully delivered acknowledgement can cause a short matching
+first opening to be held until a tool actually starts. The original Pi words
+remain in native history and the server's replay projection after restart.
+Use OMB_PI_REPLY_DIAGNOSTICS=1 on an isolated host for turn/step prefix checks
+as described in the voice note guide. Delayed requests for older steps skip.
 Vitest suites chat-updates and reply-wire cover server storage, replay and Companion.
 
 ## Paired-device checks still required

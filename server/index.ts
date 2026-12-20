@@ -327,7 +327,7 @@ import { createTtsRoutes } from "./routes/tts.ts";
 import { spokenTurn, turnStartLogLine } from "./turn-log.ts";
 import { TurnStops, logFailedTurn, outwardActions, stoppedTurnOutcome, turnEvidence } from "./turn-outcome.ts";
 import { buildRecoveryText, buildTurnContext, replaysNatively } from "./turn-context.ts"; import { resumePlan } from "./resume-plan.ts"; import { retryPreservesLiveSession } from "./retry-live-session.ts";
-import { isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart } from "./fresh-start.ts";
+import { modelLine, isContextMessage, recordHanded, renderUnseen, sessionStart, withUnseenMessages, type ContextMessage } from "./delta-context.ts"; import { sinceFreshStart } from "./fresh-start.ts";
 import { conversationImage, extractContinuationImages, extractReplayImages, extractTurnImages, nativeClips, turnMedia, videoFramesWithin } from "./turn-images.ts";
 import { callTitleExcerpt } from "./thread-title.ts";
 import { generateThreadTitle } from "./thread-title-generate.ts"; import { createAutomaticThreadTitles, type ThreadTitleGate } from "./host/thread-titles.ts"; import { createHandedThreadTitle } from "./host/handed-thread-title.ts"; import { handedMainThread, postHandedLine, writeHandedLine, type HandedLineDeps } from "./host/handed-line.ts";
@@ -2771,7 +2771,7 @@ const { eventTurn, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHe
 const { messagePage, messagePageBefore, messageWindow } = messagePages(store); const setupRecovery = createSetupRecovery(store); if (!hostedModels) restoreChatGptPlanSignIn({ cfg, rename: (ids) => store.renameInstances(ids), save: (patch) => saveConfig(patch), log: (line) => console.log(line) });
 function piReplyFor(bot: BotRecord, threadId: string, generation: string, requestMessageId: string, instance: { instanceId: string; driverKind: string }): SendTurnInput["piReply"] {
   if (instance.driverKind !== "piAgent" || hostedModels) return;
-  const voice = cfg.smartVoice?.enabled && !wantsReplyVoiceNote(bot, cfg) && tts.voiceReady(cfg, bot.voice);
+  const voice = cfg.smartVoice?.enabled && !wantsReplyVoiceNote(bot, cfg);
   const options = cfg.chatUpdates;
   if (!voice && !options?.enabled) return;
   return {
@@ -5508,7 +5508,7 @@ async function scheduleTurnDigest(input: {
     if (input.instanceId && !input.from) {
       const handed = store.taskByThread(input.botId, input.threadId)?.handedMessages?.[input.instanceId];
       if (handed?.session !== undefined) store.setHandedMessages(input.botId, input.threadId, input.instanceId,
-        recordHanded(handed, store.activePath(input.threadId).filter(isContextMessage).map(row => row.id), [message.id]));
+        recordHanded(handed, store.activePath(input.threadId).map(modelLine).filter(isContextMessage).map(row => row.id), [message.id]));
     }
     if (!checkpoint) return;
     const controller = new AbortController();
@@ -6949,7 +6949,7 @@ function directContext(bot: BotRecord, threadId: string, messages: Message[]): C
   const messagesById = new Map(store.messagesFor(threadId).map(message => [message.id, message]));
   const userName = userNameFor(threadId), labels = lineLabels(threadId);
   const newestReports = newestAutomationLines(messages);
-  return messages.filter(isContextMessage).map(m => ({
+  return messages.map(modelLine).filter(isContextMessage).map(m => ({
     id: m.id, role: m.role === "user" || m.roomRequest?.phase === "request" ? "user" : "assistant",
     text: m.kind === "compaction" ? ""
       : m.roomRequest?.phase === "result" ? teammateReportContext(m.roomRequest.id, bot.id)
@@ -14282,7 +14282,7 @@ for (const row of chatFollowups()) {
         ...(row.kind === "bot" ? { ...queuedPointed(row.payload), ...spokenLineFields(row.payload.via, row.payload.callId) } : {}),
       });
   const recoveredTask = row.kind !== "channel" ? store.taskByThread(row.ownerId, row.threadId) : undefined;
-  const order = sinceFreshStart(store.activePath(row.threadId)).filter(isContextMessage).map((m) => m.id);
+  const order = sinceFreshStart(store.activePath(row.threadId)).map(modelLine).filter(isContextMessage).map((m) => m.id);
   for (const [instanceId, state] of Object.entries(recoveredTask?.handedMessages ?? {})) {
     if (state.session !== undefined) store.setHandedMessages(row.ownerId, row.threadId, instanceId, recordHanded(state, order, [recovered.id]));
   }

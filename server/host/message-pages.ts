@@ -16,6 +16,10 @@ export function pageSize(raw: string | null): number | null | undefined {
 }
 
 export function slimMessage(message: Message): Message | Record<string, unknown> {
+  if (message.piOpening) {
+    const { piOpening: _opening, ...visible } = message;
+    return visible;
+  }
   if (message.kind !== "screen" || !message.png) return message;
   const { png: _png, ...rest } = message;
   return { ...rest, hasImage: true };

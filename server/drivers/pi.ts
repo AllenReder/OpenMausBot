@@ -2,7 +2,7 @@
 // (`pi --mode rpc`), not ACP. pi is BYOK and reads auth.json from its agent folder itself, so this driver
 // holds no key; resumeCursor is pi's `sessionFile` (launched with --session). A conversation's process is kept between
 // its turns (pi-warm.ts) and can be started before its first message (prestart).
-import { openPiReply } from "./pi-reply.ts";
+import { openPiReply, type ChatUpdateTurn } from "./pi-reply.ts";
 import { readFileSync } from "node:fs";
 
 import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -197,6 +197,11 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       const turnId = newId();
       let replies: ReturnType<typeof openPiReply> | undefined;
       let assistantStarted = false;
+      let updates: ChatUpdateTurn | undefined;
+      let firstAssistant = true;
+      let holding = false;
+      let openingHasTool = false;
+      const streamText = (delta: string) => emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta });
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
       let settled = false;
@@ -225,9 +230,14 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
       const send = (obj: Record<string, unknown>) => proc.send(obj);
 
-      const flushAssistantText = () => {
+      const flushAssistantText = (toolStarted = false) => {
         const text = assistantText;
         assistantText = "";
+        if (holding) {
+          holding = false;
+          if (toolStarted && openingHasTool && updates?.hideOpening(text)) return;
+          if (text) streamText(text);
+        }
         if (!text.trim()) return;
         emit({ ...base(threadId, turnId), type: "item.completed", itemType: "assistant_text", text });
       };
@@ -240,6 +250,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           ...(runUsage.cost === undefined ? {} : { cost: runUsage.cost }),
         };
         settled = true;
+        updates?.end();
         replies?.settle();
         if (agentEndTimer) {
           clearTimeout(agentEndTimer);
@@ -303,6 +314,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         if (!promptAccepted || settled || !proc.alive) return "refused";
         let ack: Promise<unknown>;
         try {
+          updates?.end();
           replies?.cancelUpdate();
           const id = `steer:${++steerSeq}`;
           ack = proc.request("steer", { type: "steer", id, message: text }, 20_000, id);
@@ -331,17 +343,26 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             if (e.type === "text_delta" && typeof e.delta === "string") {
               if (e.delta && !assistantStarted) {
                 assistantStarted = true;
-                replies?.cancelUpdate();
+                holding = firstAssistant && !!updates?.acknowledged();
+                replies?.cancelUpdate("main-started");
               }
+              if (e.delta) updates?.mainText();
               assistantText += e.delta;
-              emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta: e.delta });
+              if (!holding) streamText(e.delta);
+              else if (assistantText.length > 84 || /[?？!！\n]/u.test(assistantText)) {
+                holding = false;
+                streamText(assistantText);
+              }
             } else if (e.type === "thinking_delta" && typeof e.delta === "string") {
               emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "reasoning_text", delta: e.delta });
             }
             return;
           }
           case "tool_execution_start": {
-            flushAssistantText();
+            updates?.toolStarted();
+            replies?.cancelUpdate();
+            flushAssistantText(true);
+            firstAssistant = false;
             emit({
               ...base(threadId, turnId),
               type: "item.started",
@@ -439,6 +460,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "message_end": {
             if (evt.message?.role !== "assistant") return;
+            const usedTool = ["toolUse", "tool_use", "tool_calls"].includes(evt.message.stopReason ?? "");
+            openingHasTool = firstAssistant && usedTool;
+            firstAssistant = false;
+            if (holding && !usedTool) {
+              holding = false;
+              streamText(assistantText);
+            }
             runUsage.add(evt.message.usage);
             const call = piMessageUsage(evt.message.usage);
             if (!call) return;
@@ -566,9 +594,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           replies?.closeUnlessSpeaking();
           const helper = turn.piReply;
           if (helper) {
-            const update = helper.updates?.(turnId);
-            replies = openPiReply(next.privateDir, helper.policy, request => helper.register(turnId, request), (kind, request) => {
-              if (!settled && !steerSeq && !assistantStarted) update?.(kind, request);
+            updates?.end();
+            updates = helper.updates?.(turnId);
+            replies = openPiReply(next.privateDir, turnId, helper.policy, request => helper.register(turnId, request), (kind, request) => {
+              if (!settled && !steerSeq && !assistantStarted && (kind !== "acknowledge" || firstAssistant)) updates?.ready(kind, request);
             });
           }
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });

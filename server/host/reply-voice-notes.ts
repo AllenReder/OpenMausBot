@@ -3,6 +3,7 @@
 import { isAssistantText } from "../assistant-text.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { lastNonReceipt } from "../../src/lib/receipts.ts";
+import { replyLog } from "../drivers/pi-reply-log.ts";
 import type { ReplyRequest } from "../drivers/pi-reply.ts";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
@@ -95,11 +96,14 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
 
   async function smartNote(turn: SettledTurn, cfg: AppConfig, request: ReplyRequest) {
     const { threadId, turnId, bot } = turn;
+    if (!turnId) return;
+    const skip = () => replyLog(turnId, "smart-voice", "skip");
     const options = cfg.smartVoice;
-    if (!options?.enabled || turn.ending || !deps.voiceReady(cfg, bot.voice)) return;
+    if (!options?.enabled || turn.ending) return skip();
+    if (!deps.voiceReady(cfg, bot.voice)) return replyLog(turnId, "smart-voice", "tts-unavailable");
     const lines = () => deps.store.activePath(threadId).filter(m => !m.displayOnly && m.turnId === turnId && m.role === "bot");
     const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
-    if (!target?.text?.trim() || lines().some(audio)) return;
+    if (!target?.text?.trim() || lines().some(audio)) return skip();
     const current = () => {
       const path = lines();
       if (path.some(audio) || !deps.config().smartVoice?.enabled) return;
@@ -115,12 +119,13 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       "Return exactly SKIP or SAY: followed by one line of at most 320 characters.",
     ].join("\n");
     const words = await request(options, task);
-    if (!words || !current() || deps.redact(words, bot.id) !== words) return;
+    if (!words) return;
+    if (!current() || deps.redact(words, bot.id) !== words) return skip();
     const caption = words.replace(/\((?:laughs?|chuckles?|sighs?|coughs?|clears throat|gasps?|breath|pant|inhale|exhale|sniffs?|sneezes?|snorts?|burps?|lip-smacking|humming|hissing|emm|ooo|tsk)\)|<#[\d.]+#>/gi, "").trim();
-    if (!caption) return;
+    if (!caption) return skip();
     const spoken = await deps.speak(cfg, minimax ? words : caption, bot.voice);
     const reply = current();
-    if (!reply) return;
+    if (!reply) return skip();
     const saved = deps.save(Buffer.from(spoken.bytes), spoken.mime);
     let attached = false;
     try {
@@ -129,6 +134,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       ] });
     } finally {
       if (!attached) deps.remove(saved.path);
+      else replyLog(turnId, "smart-voice", "sent");
     }
   }
 
@@ -139,7 +145,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const request = requests.get(turn.turnId);
     requests.delete(turn.turnId);
     if (!wantsReplyVoiceNote(turn.bot, cfg)) {
-      if (request) await smartNote(turn, cfg, request).catch(() => undefined);
+      if (request) await smartNote(turn, cfg, request).catch(() => replyLog(turn.turnId!, "smart-voice", "tts-error"));
       return;
     }
     const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => isAssistantText(message) && message.turnId === turn.turnId);

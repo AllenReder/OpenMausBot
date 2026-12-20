@@ -1,3 +1,4 @@
+import { replyLog, replyOutcome } from "./pi-reply-log.ts";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { PiRunUsage, type PiUsage, type TurnUsage } from "./pi-usage.ts";
@@ -17,11 +18,18 @@ export interface ReplyPolicy {
 }
 
 export type ReplyRequest = (options: ReplyOptions, task: string, job?: ReplyJob) => Promise<string | undefined>;
-export type UpdateHandler = (kind: UpdateKind, request: ReplyRequest) => void;
+export interface ChatUpdateTurn {
+  ready(kind: UpdateKind, request: ReplyRequest): void;
+  acknowledged(): boolean;
+  mainText(): void;
+  toolStarted(): void;
+  hideOpening(text: string): boolean;
+  end(): void;
+}
 
 // The socket lives inside the same private directory as Pi's MCP credentials. Only the
 // host chooses a turn, a target message and the instruction sent to this process.
-export function openPiReply(directory: string, policy: ReplyPolicy, register: (request: ReplyRequest) => void, update?: UpdateHandler) {
+export function openPiReply(directory: string, turnId: string, policy: ReplyPolicy, register: (request: ReplyRequest) => void, update?: ChatUpdateTurn["ready"]) {
   let client: Socket | undefined;
   let pending: { id: number; job: ReplyJob; resolve(value?: string): void; timer: NodeJS.Timeout } | undefined;
   let sequence = 0;
@@ -32,8 +40,9 @@ export function openPiReply(directory: string, policy: ReplyPolicy, register: (r
     pending.resolve(text);
     pending = undefined;
   };
-  const cancelUpdate = () => {
+  const cancelUpdate = (reason: "timeout" | "main-started" | "main-ended" | "cancelled" = "cancelled") => {
     if (!pending || pending.job === "smart-voice") return;
+    replyLog(turnId, pending.job, reason);
     client?.write(JSON.stringify({ cancel: pending.id }) + "\n");
     finish();
   };
@@ -42,28 +51,48 @@ export function openPiReply(directory: string, policy: ReplyPolicy, register: (r
     client?.destroy();
     finish();
   };
-  const request: ReplyRequest = ({ model, effort = "low", timeoutMs = 12000 }, task, job = "smart-voice") => new Promise(resolve => {
-    if (!client || client.destroyed || pending || (settled && job !== "smart-voice")) return resolve(undefined);
+  const requestAt = (expectedStep?: number): ReplyRequest => ({ model, effort = "low", timeoutMs = 12000 }, task, job = "smart-voice") => new Promise(resolve => {
+    replyLog(turnId, job, "trigger", undefined, undefined, expectedStep);
+    if (!client || client.destroyed || pending || (settled && job !== "smart-voice")) {
+      replyLog(turnId, job, "skip");
+      return resolve(undefined);
+    }
     try {
       policy.check();
       const id = ++sequence;
-      pending = { id, job, resolve, timer: setTimeout(job === "smart-voice" ? close : cancelUpdate, timeoutMs) };
-      client.write(JSON.stringify({ id, model, effort, task, timeoutMs }) + "\n");
-    } catch { if (pending) finish(); else resolve(undefined); }
+      pending = { id, job, resolve, timer: setTimeout(() => {
+        if (job !== "smart-voice") return cancelUpdate("timeout");
+        replyLog(turnId, job, "timeout");
+        close();
+      }, timeoutMs) };
+      client.write(JSON.stringify({ id, model, effort, task, timeoutMs, expectedStep, diagnostics: process.env.OMB_PI_REPLY_DIAGNOSTICS === "1" }) + "\n");
+    } catch { replyLog(turnId, job, "budget"); if (pending) finish(); else resolve(undefined); }
   });
   const receive = (line: string) => {
-    const { id, ready, model, usage, text } = JSON.parse(line) as {
-      id?: number; ready?: UpdateKind; model?: string; usage?: PiUsage; text?: string;
+    const { id, ready, model, usage, text, status, step, mainStep, comparison } = JSON.parse(line) as {
+      status?: unknown; comparison?: unknown; step?: number; mainStep?: number; id?: number; ready?: UpdateKind; model?: string; usage?: PiUsage; text?: string;
     };
-    if (ready === "progress" || ready === "acknowledge") {
-      if (!settled) update?.(ready, request);
+    if (mainStep) {
+      if (process.env.OMB_PI_REPLY_DIAGNOSTICS === "1") {
+        const main = new PiRunUsage();
+        main.add(usage);
+        replyLog(turnId, "main", "usage", main.usage, undefined, mainStep);
+      }
+      return;
+    }
+    if (step && (ready === "progress" || ready === "acknowledge")) {
+      if (!settled) update?.(ready, requestAt(step));
       return;
     }
     if (!pending || pending.id !== id) return;
     const run = new PiRunUsage();
     run.add(usage);
+    if (comparison) replyLog(turnId, pending.job, "prefix", undefined, comparison, step);
+    if (run.usage) replyLog(turnId, pending.job, "usage", run.usage, undefined, step);
     if (run.usage && typeof model === "string" && model.length <= 256) policy.book(model, run.usage, run.cost, pending.job);
-    finish(typeof text === "string" && /^SAY: [^\r\n]{1,320}$/u.test(text) ? text.slice(5).trim() : undefined);
+    const words = !status && typeof text === "string" && /^SAY: [^\r\n]{1,320}$/u.test(text) ? text.slice(5).trim() : undefined;
+    if (!words) replyLog(turnId, pending.job, status === "stale" ? "cancelled" : replyOutcome(status, text));
+    finish(words);
     if (settled) close();
   };
   const server = createServer((socket) => {
@@ -81,11 +110,11 @@ export function openPiReply(directory: string, policy: ReplyPolicy, register: (r
   server.on("error", close);
   try {
     server.listen(join(directory, "reply.sock"));
-    register(request);
+    register(requestAt());
   } catch { close(); }
   return {
     cancelUpdate,
-    settle() { settled = true; cancelUpdate(); },
+    settle() { settled = true; cancelUpdate("main-ended"); },
     closeUnlessSpeaking() { if (!pending) close(); },
   };
 }

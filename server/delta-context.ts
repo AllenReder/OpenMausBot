@@ -4,6 +4,12 @@ import { withoutCitationMarkers } from "../src/lib/citations.ts";
 import type { RuntimeEvent } from "./contracts.ts";
 import type { Message } from "./store.ts";
 
+export function modelLine(message: Message): Message {
+  if (!message.displayOnly || !message.piOpening) return message;
+  const { displayOnly: _visible, piOpening, ...anchor } = message;
+  return { ...anchor, text: piOpening };
+}
+
 export interface ContextMessage {
   id: string;
   role: "user" | "assistant";
