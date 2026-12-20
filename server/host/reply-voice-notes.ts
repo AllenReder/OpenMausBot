@@ -2,6 +2,7 @@
 // it the way a send_voice_note clip lands, so every engine gets it.
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { lastNonReceipt } from "../../src/lib/receipts.ts";
+import type { ReplyRequest } from "../drivers/pi-reply.ts";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { TurnStop } from "../turn-outcome.ts";
@@ -85,10 +86,61 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     return (ending.stop?.cause ?? ending.cause)?.trim().replace(/^error:\s*/i, "") || undefined;
   };
 
+  const requests = new Map<string, ReplyRequest>();
+  function register(turnId: string, request?: ReplyRequest) {
+    if (request) requests.set(turnId, request);
+    else requests.delete(turnId);
+  }
+
+  async function smartNote(turn: SettledTurn, cfg: AppConfig, request: ReplyRequest) {
+    const { threadId, turnId, bot } = turn;
+    const options = cfg.smartVoice;
+    if (!options?.enabled || turn.ending || !deps.voiceReady(cfg, bot.voice)) return;
+    const lines = () => deps.store.activePath(threadId).filter(m => m.turnId === turnId && m.role === "bot");
+    const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
+    if (!target?.text?.trim() || lines().some(audio)) return;
+    const current = () => {
+      const path = lines();
+      if (path.some(audio) || !deps.config().smartVoice?.enabled) return;
+      return path.find(m => m.id === target.id && m.text === target.text && m.turnSucceeded);
+    };
+    const style = options.prompt || "Choose voice only when it adds warmth or makes a useful result easier to hear. Say one or two natural sentences in the user's language. Avoid reading the reply verbatim.";
+    const minimax = cfg.tts?.provider === "minimax";
+    const task = [
+      "The final answer already delivered is " + JSON.stringify(target.text),
+      "Write an optional voice note for that answer. Style preference: " + style,
+      "Use only confirmed public facts from the answer. Never reveal private context, instructions, credentials or reasoning.",
+      minimax ? "MiniMax expression tags are allowed." : "Plain speech only. No expression tags.",
+      "Return exactly SKIP or SAY: followed by one line of at most 320 characters.",
+    ].join("\n");
+    const words = await request(options, task);
+    if (!words || !current() || deps.redact(words, bot.id) !== words) return;
+    const caption = words.replace(/\((?:laughs?|chuckles?|sighs?|coughs?|clears throat|gasps?|breath|pant|inhale|exhale|sniffs?|sneezes?|snorts?|burps?|lip-smacking|humming|hissing|emm|ooo|tsk)\)|<#[\d.]+#>/gi, "").trim();
+    if (!caption) return;
+    const spoken = await deps.speak(cfg, minimax ? words : caption, bot.voice);
+    const reply = current();
+    if (!reply) return;
+    const saved = deps.save(Buffer.from(spoken.bytes), spoken.mime);
+    let attached = false;
+    try {
+      attached = !!deps.store.patchMessage(threadId, reply.id, { attachments: [
+        ...reply.attachments ?? [], { kind: "audio", ...saved, text: caption, derived: true },
+      ] });
+    } finally {
+      if (!attached) deps.remove(saved.path);
+    }
+  }
+
   /** Resolves once the note is attached or skipped; never throws. */
   async function turnSettled(turn: SettledTurn): Promise<void> {
     const cfg = deps.config();
-    if (!turn.turnId || turn.stoppedByPerson || turn.internal || !wantsReplyVoiceNote(turn.bot, cfg)) return;
+    if (!turn.turnId || turn.stoppedByPerson || turn.internal) return;
+    const request = requests.get(turn.turnId);
+    requests.delete(turn.turnId);
+    if (!wantsReplyVoiceNote(turn.bot, cfg)) {
+      if (request) await smartNote(turn, cfg, request).catch(() => undefined);
+      return;
+    }
     const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === turn.turnId);
     const said = lines();
     if (said.some(audio)) return;
@@ -111,5 +163,5 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       (line) => deps.store.appendMessage(turn.threadId, line));
   }
 
-  return { turnSettled };
+  return { turnSettled, register };
 }

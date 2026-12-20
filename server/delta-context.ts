@@ -17,7 +17,7 @@ export interface ContextMessage {
 /** The words a bot's voice notes speak, kept on their audio attachments rather than in the message text. */
 export function voiceNoteTexts(m: Pick<Message, "attachments">): string[] {
   return (m.attachments ?? []).flatMap((attachment) =>
-    attachment.kind === "audio" && attachment.text?.trim() ? [attachment.text.trim()] : []);
+    attachment.kind === "audio" && !attachment.derived && attachment.text?.trim() ? [attachment.text.trim()] : []);
 }
 
 /** What a provider reads for a message: its text, then each voice note's words, with hidden citation payloads

@@ -86,7 +86,7 @@ import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrd
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
-import { createReplyVoiceNotes } from "./host/reply-voice-notes.ts";
+import { createReplyVoiceNotes, wantsReplyVoiceNote } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
@@ -2767,6 +2767,24 @@ const outsideLineage = createOutsideLineage({
 });
 const { eventTurn, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere, confinedWhy, guestEngineRefusal } = outsideLineage; const botApiManager = new BotApiManager(), /** One person's server (own-home.ts: no members, at most one admin and by address), read live; a personal Cloud is its owner's. */ botApiAsOwnerAvailable = () => sharedWorkspaceFullAccessEnabled() || (!HOSTED_WORKSPACE && !CLOUD_TEAM && oneOwner({ managed: false, shared: sharedMembership(), admins: signInAllowList().admins })); /** Fenced unless its key acts as the owner now (bot-api-host.ts). */ function botApiThread(id: string): boolean { const owner = store.botByThread(id), task = owner && store.taskByThread(owner.id, id); return Boolean(owner && task?.botApi && !(task.botApiAsOwner && botApiManager.actsAsOwner(owner.id) && botApiAsOwnerAvailable())); }
 const { messagePage, messagePageBefore, messageWindow } = messagePages(store); const setupRecovery = createSetupRecovery(store); if (!hostedModels) restoreChatGptPlanSignIn({ cfg, rename: (ids) => store.renameInstances(ids), save: (patch) => saveConfig(patch), log: (line) => console.log(line) });
+function piReplyFor(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }): SendTurnInput["piReply"] {
+  if (instance.driverKind !== "piAgent" || hostedModels || !cfg.smartVoice?.enabled || wantsReplyVoiceNote(bot, cfg) || !tts.voiceReady(cfg, bot.voice)) return;
+  return {
+    register: replyVoiceNotes.register,
+    policy: {
+      check() {
+        if (policyModelRefusal(instance)) throw new Error("Model unavailable");
+        assertWithinBudget(cfg, DATA_DIR);
+        usageCapGate.assertTurn(bot.id, false);
+      },
+      book(model, usage, cost) {
+        bookTurnUsage({ botId: bot.id, botName: bot.name, threadId, instanceId: instance.instanceId,
+          driverKind: instance.driverKind, model, ...usage, costUsd: cost ?? null,
+          trigger: { kind: "helper", job: "smart-voice", botId: bot.id } }, true, threadId, {});
+      },
+    },
+  };
+}
 const replyVoiceNotes = createReplyVoiceNotes({ store, config: () => cfg, voiceReady: tts.voiceReady, speak: tts.speak, save: saveAudio, remove: deleteAttachment, redact: redactSecretsInText, language: threadLanguage });
 const { checkBackOwnerLine, ownerRoutineLine, cloudLendingTurn, cloudLendingRefusalNotice, cloudLendingRefusalForBot, cloudLendingRefusal, cloudThreadStarters, cloudBotOpened, cloudLendingView, cloudReportFromOthers, handsOnLending, handedInUnproven, cloudOwnTurnRefusal, roomTurnStarted, roomTurnEnded, roomRun } = createCloudLendingTurns({
   store, cloudHome: CLOUD_HOME !== null, team: CLOUD_TEAM?.name ?? null, directRequest: (threadId) => directRequestOwners.get(threadId), threadStarter: (threadId) => threadStarters.get(threadId),
@@ -8263,6 +8281,7 @@ async function beginTurn(
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
         threadId,
         botId: bot.id,
+        piReply: personLine && !automated && !opts?.unattended && !guestConfined && !commsDepth ? piReplyFor(bot, threadId, instance) : undefined,
         startupRecovery,
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.turnText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + (CLOUD_HOME ? idleReclaimNote(DATA_DIR, threadId) : "") + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),

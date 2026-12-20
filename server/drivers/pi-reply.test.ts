@@ -1,0 +1,32 @@
+import { expect, it, vi } from "vitest";
+import { generateReply } from "./pi-reply-extension.ts";
+import { parseStoredConfig } from "../config.ts";
+
+it("leaves voice disabled unless configured on the host", () => {
+  expect(parseStoredConfig({}).smartVoice).toBeUndefined();
+  expect(parseStoredConfig({ smartVoice: { enabled: true, prompt: "  ", model: "fixture/small" } }).smartVoice)
+    .toEqual({ enabled: true, prompt: "", model: "fixture/small" });
+});
+
+it.each(["openai-responses", "openai-codex-responses", "anthropic-messages", "google-generative-ai"])("keeps %s context intact and prohibits tools", async api => {
+  const model = { provider: "fixture", id: "main", api };
+  const messages = [{ role: "system", toolsAdded: [{ name: "read" }] }, { role: "user", content: "Question" }, { role: "system", sections: { plan: "Patch" } }];
+  const streamSimple = vi.fn(() => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "SKIP" }] }) }));
+  const ctx = { model, modelRegistry: { streamSimple, find: () => undefined } };
+  const signal = new AbortController().signal;
+  await generateReply(ctx, messages, "Instruction", undefined, "low", signal, m => m);
+  expect(streamSimple).toHaveBeenCalledWith(model, { messages: [...messages, expect.objectContaining({ content: "Instruction" })] },
+    { reasoning: "low", toolChoice: "none", disableContinuation: true, maxTokens: 512, signal });
+  expect(messages).toHaveLength(3);
+});
+
+it("drops unsupported adapters and rejects calls even with plausible text", async () => {
+  const streamSimple = vi.fn(() => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "SAY: Hi" }, { type: "toolCall" }] }) }));
+  const ctx = { model: { provider: "fixture", id: "main", api: "unknown" }, modelRegistry: {
+    streamSimple, find: (provider: string, id: string) => ({ provider, id, api: "anthropic-messages" }),
+  } };
+  const run = (model?: string) => generateReply(ctx, [], "Instruction", model, "low", new AbortController().signal, m => m);
+  expect(await run()).toEqual({});
+  expect(streamSimple).not.toHaveBeenCalled();
+  expect(await run("fixture/other")).toEqual({ model: "fixture/other", usage: undefined, text: undefined });
+});

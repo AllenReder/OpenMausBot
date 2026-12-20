@@ -1,6 +1,7 @@
 // pi's MCP client: pi core ships none ("does not include built-in MCP"), so this extension, loaded with
 // `-e`, mounts every server in the OMB_MCP_CONFIG file as pi tools. OpenMausBot's proxies speak raw
 // JSON-RPC 2.0 over stdio, one frame per line, without Content-Length framing.
+import { installPiReplies } from "./pi-reply-extension.ts";
 import { Type, type TObjectOptions, type TSchema, type TSchemaOptions } from "typebox";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -623,6 +624,7 @@ export default async function (pi: PiExtensionApi): Promise<void> {
     throw new Error("OpenMausBot Pi MCP configuration could not be read");
   }
   if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error("OpenMausBot Pi MCP configuration is invalid");
+  installPiReplies(pi, configPath);
   const parsed = parseToolScope(config.toolScope);
   if (!parsed.ok) throw new Error(parsed.error);
   const scope = parsed.scope;

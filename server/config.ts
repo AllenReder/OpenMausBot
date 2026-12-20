@@ -375,7 +375,15 @@ const appConfigSchema = z.object({
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
   mcpServers: z.record(z.string(), z.unknown()).optional(),
 });
+const replyOptionsSchema = z.object({
+  enabled: z.boolean(),
+  model: z.string().trim().regex(/^[^/\s]+\/\S+$/).max(256).optional(),
+  prompt: z.string().trim().max(4000).optional(),
+  effort: z.enum(["low", "medium", "high"]).optional(),
+  timeoutMs: z.number().int().min(500).max(30000).optional(),
+});
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
+  smartVoice: replyOptionsSchema.optional(),
   vpsServers: storedVpsServersSchema,
   browserProfiles: storedBrowserProfilesSchema.optional(),
   /** Loose like mcpServers: a bad provider key is dropped later, never the whole file. */
@@ -432,6 +440,7 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   vps?: VpsConfig;
   vpsServers?: VpsServer[];
   opencodeGo?: { apiKey?: string; providerKeys?: Record<string, string> };
+  smartVoice?: z.output<typeof replyOptionsSchema>;
   tts?: TtsConfig;
   decider?: DeciderConfig;
   imageGen?: ImageGenerationConfig;

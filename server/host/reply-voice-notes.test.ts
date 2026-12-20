@@ -1,3 +1,4 @@
+import { contextText } from "../delta-context.ts";
 import { expect, it, vi } from "vitest";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Message } from "../store.ts";
@@ -36,7 +37,7 @@ function harness(messages: Message[], cfg: AppConfig = { tts: { everyReply: true
         messages.splice(at, 0, { id: `inserted${at}`, at: 0, ...message } as Message);
         return messages[at]!;
       }),
-      patchMessage: vi.fn((_thread: string, id: string, patch: Partial<Message>) => { Object.assign(messages.find((m) => m.id === id)!, patch); return null; }),
+      patchMessage: vi.fn((_thread: string, id: string, patch: Partial<Message>) => { Object.assign(messages.find((m) => m.id === id)!, patch); return messages.find(m => m.id === id); }),
       appendMessage: vi.fn((_thread: string, message: Omit<Message, "id" | "at">) => { appended.push(message); return message as Message; }),
     },
     config: () => cfg,
@@ -119,4 +120,41 @@ it("stays quiet about a turn the harness continues, and about one stopped withou
     await notes.turnSettled({ bot, threadId: "th", turnId: "t1", stoppedByPerson: false, internal: false, ending });
     expect(deps.speak).toHaveBeenCalledWith(expect.anything(), "Working on it.", undefined);
   }
+});
+
+const settled = { bot, threadId: "th", turnId: "t1", stoppedByPerson: false, internal: false };
+function smartFixture(provider = "minimax") {
+  const messages: Message[] = [{ id: "final", role: "bot", at: 1, kind: "text", turnId: "t1", text: "Complete report", turnTerminal: true, turnSucceeded: true }];
+  return { ...harness(messages, { tts: { provider }, smartVoice: { enabled: true, prompt: "Be succinct" } } as AppConfig), messages };
+}
+
+it.each(["minimax", "openai"])("keeps derived speech visible but out of replay for %s", async provider => {
+  const { notes, deps, messages } = smartFixture(provider);
+  const generate = vi.fn(async () => "(laughs) Done.");
+  notes.register("t1", generate);
+  await Promise.all([notes.turnSettled(settled), notes.turnSettled(settled)]);
+  expect(generate).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/Complete report[\s\S]*Be succinct/));
+  expect(deps.speak).toHaveBeenCalledTimes(1);
+  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), provider === "minimax" ? "(laughs) Done." : "Done.", undefined);
+  expect(messages[0].attachments?.[0]).toMatchObject({ text: "Done.", derived: true });
+  expect(contextText(messages[0])).toBe("Complete report");
+  messages[0].attachments!.push({ kind: "audio", path: "/manual", mime: "audio/mpeg", text: "Manual note" });
+  expect(contextText(messages[0])).toBe("Complete report\n\nManual note");
+});
+
+it.each(["stop", "internal", "skip", "failure", "branch", "manual", "new turn"])("handles smart voice %s", async mode => {
+  const { notes, deps, messages } = smartFixture();
+  notes.register("t1", async () => mode === "skip" ? undefined : "Done.");
+  deps.speak.mockImplementationOnce(async () => {
+    if (mode === "failure") throw new Error("offline");
+    if (mode === "branch") messages.pop();
+    if (mode === "manual") messages[0].attachments = [{ kind: "audio", path: "manual", mime: "audio/mpeg" }];
+    if (mode === "new turn") messages.push({ ...messages[0], id: "next", turnId: "t2" });
+    return { bytes: Buffer.from("mp3"), mime: "audio/mpeg" };
+  });
+  await notes.turnSettled({ ...settled, stoppedByPerson: mode === "stop", internal: mode === "internal" });
+  if (mode === "new turn") {
+    expect(messages[0].attachments).toHaveLength(1);
+    expect(messages[1].attachments).toBeUndefined();
+  } else expect(deps.save).not.toHaveBeenCalled();
 });
