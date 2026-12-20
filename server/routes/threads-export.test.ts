@@ -66,6 +66,16 @@ describe("GET /api/threads/:id/export", () => {
     expect(json.messages.map((message) => message.text)).toEqual([text, "Please use Python instead."]);
   });
 
+  it("exports the visible acknowledgement without the stored Pi opening", async () => {
+    const store = new Store(() => sonnet);
+    const bot = store.createBot({ name: "Coder" }, { seedMessages: false });
+    store.appendMessage(bot.threadId, { role: "bot", kind: "text", displayOnly: true, text: "Visible", piOpening: "Replay only" });
+    const base = await serve(store);
+    const exported = await (await fetch(`${base}/api/threads/${bot.threadId}/export?format=json`)).json() as { messages: unknown[] };
+    expect(exported.messages[0]).toMatchObject({ text: "Visible", displayOnly: true });
+    expect(exported.messages[0]).not.toHaveProperty("piOpening");
+  });
+
   it("exports a widget as its text fallback, between the lines around it", async () => {
     const store = new Store(() => sonnet);
     const bot = store.createBot({ name: "Scout" }, { seedMessages: false });

@@ -88,11 +88,24 @@ it("reads historical openings without exposing their replay field to clients", (
   const path = store.activePath(threadId);
   expect(path.at(-1)?.parentId).toBe(question.id);
   expect(path.map(modelLine).filter(isContextMessage).map(contextText).slice(-2)).toEqual(["Question", main]);
-  const visible = messagePages(store).messagePage(threadId, 2).messages.at(-1);
-  expect(visible).toMatchObject({ text: "Legacy note", displayOnly: true });
-  expect(visible).not.toHaveProperty("piOpening");
+  const pages = messagePages(store);
+  for (const page of [pages.messagePage(threadId, 2), pages.messagePage(threadId, undefined), pages.messageWindow(threadId, path.at(-1)!.id, 2)]) {
+    const visible = page?.messages.at(-1);
+    expect(visible).toMatchObject({ text: "Legacy note", displayOnly: true });
+    expect(visible).not.toHaveProperty("piOpening");
+  }
+  expect(store.messagesFor(threadId).at(-1)?.piOpening).toBe(main);
   store.branchMessage(threadId, question.id, "Different request");
   expect(store.activePath(threadId).map(modelLine).map(contextText)).not.toContain(main);
+});
+
+it.each([5999, 6000, 30000])("checks a held acknowledgement at tool confirmation after %i ms", async elapsed => {
+  vi.useFakeTimers();
+  const { turn, store, threadId } = fixture();
+  turn.ready("acknowledge", async () => "Ready.");
+  await vi.advanceTimersByTimeAsync(elapsed);
+  turn.firstTools(() => false);
+  expect(store.activePath(threadId).filter(m => m.displayOnly)).toHaveLength(elapsed < 6000 ? 1 : 0);
 });
 
 it.each(["running", "idle", "closed", "cancelled", "text", "timeout"])("handles a pending candidate when %s", async scenario => {

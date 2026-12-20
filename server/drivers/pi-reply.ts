@@ -33,6 +33,8 @@ export interface ChatUpdateTurn {
 export function openPiReply(directory: string, turnId: string, policy: ReplyPolicy, register: (request: ReplyRequest) => void, update?: ChatUpdateTurn["ready"]) {
   let client: Socket | undefined;
   let pending: { id: number; job: ReplyJob; optional: boolean; resolve(value?: string): void; timer: NodeJS.Timeout } | undefined;
+  const outstanding = new Map<number, ReplyJob>();
+  let drain: NodeJS.Timeout | undefined;
   let sequence = 0;
   let settled = false;
   const finish = (text?: string) => {
@@ -42,15 +44,25 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
     pending = undefined;
   };
   const cancelUpdate = (reason: "timeout" | "main-started" | "main-ended" | "cancelled" = "cancelled") => {
-    if (!pending || pending.job === "smart-voice") return;
-    replyLog(turnId, pending.job, reason);
-    client?.write(JSON.stringify({ cancel: pending.id }) + "\n");
+    if (!pending || (pending.job === "smart-voice" && reason !== "timeout")) return;
+    const { id, job } = pending;
+    replyLog(turnId, job, reason);
     finish();
+    client?.write(JSON.stringify({ cancel: id }) + "\n");
   };
   const close = () => {
+    clearTimeout(drain);
+    outstanding.clear();
     if (server.listening) server.close();
     client?.destroy();
     finish();
+  };
+  const closeUnlessSpeaking = () => {
+    if (pending) return;
+    if (!outstanding.size) return close();
+    // Pi can return usage with an aborted result. Give in-flight frames a bounded
+    // grace period without holding up turn completion or the next prompt.
+    drain ??= setTimeout(close, 1000).unref();
   };
   const requestAt = (expectedStep?: number): ReplyRequest => ({ model, mode, effort = "low", timeoutMs = 12000 }, task, job = "smart-voice") => new Promise(resolve => {
     replyLog(turnId, job, "trigger", undefined, undefined, expectedStep);
@@ -62,12 +74,20 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
       policy.check();
       const id = ++sequence;
       pending = { id, job, optional: job !== "smart-voice" || mode !== "always", resolve, timer: setTimeout(() => {
-        if (job !== "smart-voice") return cancelUpdate("timeout");
-        replyLog(turnId, job, "timeout");
-        close();
+        cancelUpdate("timeout");
+        if (settled) closeUnlessSpeaking();
       }, timeoutMs) };
+      outstanding.set(id, job);
       client.write(JSON.stringify({ id, model, effort, task, timeoutMs, expectedStep, diagnostics: process.env.OMB_PI_REPLY_DIAGNOSTICS === "1" }) + "\n");
-    } catch { replyLog(turnId, job, "budget"); if (pending) finish(); else resolve(undefined); }
+    } catch {
+      if (!pending) {
+        replyLog(turnId, job, "budget");
+        return resolve(undefined);
+      }
+      outstanding.delete(pending.id);
+      replyLog(turnId, job, "error");
+      finish();
+    }
   });
   const receive = (line: string) => {
     const { id, ready, model, usage, text, status, step, mainStep, comparison } = JSON.parse(line) as {
@@ -86,16 +106,25 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
       if (!settled) update?.(ready, requestAt(step));
       return;
     }
-    if (!pending || pending.id !== id) return;
+    if (id === undefined) return;
+    const job = outstanding.get(id);
+    if (!job) return;
+    outstanding.delete(id);
     const run = new PiRunUsage();
     run.add(usage);
-    if (comparison) replyLog(turnId, pending.job, "prefix", undefined, comparison, step);
-    if (run.usage) replyLog(turnId, pending.job, "usage", run.usage, undefined, step);
-    if (run.usage && typeof model === "string" && model.length <= 256) policy.book(model, run.usage, run.cost, pending.job);
+    if (comparison) replyLog(turnId, job, "prefix", undefined, comparison, step);
+    if (run.usage && (run.usage.input || run.usage.output || run.cost)) {
+      replyLog(turnId, job, "usage", run.usage, undefined, step);
+      if (typeof model === "string" && model.length <= 256) policy.book(model, run.usage, run.cost, job);
+    }
+    if (!pending || pending.id !== id) {
+      if (settled) closeUnlessSpeaking();
+      return;
+    }
     const result = status ? { status: replyOutcome(status) } : parseReply(text, pending.job === "smart-voice" ? 320 : 160, pending.optional);
     if (!("body" in result)) replyLog(turnId, pending.job, status === "stale" ? "cancelled" : result.status);
     finish("body" in result ? result.body : undefined);
-    if (settled) close();
+    if (settled) closeUnlessSpeaking();
   };
   const server = createServer((socket) => {
     client = socket;
@@ -117,6 +146,6 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
   return {
     cancelUpdate,
     settle() { settled = true; cancelUpdate("main-ended"); },
-    closeUnlessSpeaking() { if (!pending) close(); },
+    closeUnlessSpeaking,
   };
 }

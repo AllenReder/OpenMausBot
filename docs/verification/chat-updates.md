@@ -54,14 +54,19 @@ and calls in either order, timeouts, late results, truncation, invalid arguments
 and SKIP. A temporary Pi extension delays a real read and signals when it starts.
 The Chat Completions run also interleaves content with split arguments, puts
 both in a single chunk, and returns a forbidden tool call to a helper.
-The server checks that only helpers send tool_choice=none. The second run
+The server checks that only helpers send tool_choice=none. An expired candidate
+must stay silent even if its text was ready before the deadline. The Pi usage
+tests cover provider usage arriving after cancellation and duplicate frames.
+The host waits up to one second for in-flight accounting frames after the last
+job ends, without delaying the main reply. Usage never reported by the
+provider or lost on disconnect cannot be recovered. The second run
 verifies only the final answer gets one derived clip.
 
 Generation starts alongside the first provider request. The host holds the
 candidate until Pi's first assistant message_end confirms toolUse with complete
 calls and no visible text. Main text streams immediately and always wins.
-A later candidate must arrive before its original deadline while at least one
-call in that first batch is running. Nothing waits for it. Errors, cancellation,
+The original deadline applies even to a candidate already waiting for confirmation.
+A later candidate also needs at least one call in the first batch still running. Nothing waits for it. Errors, cancellation,
 steering and subsequent steps discard a pending candidate. Older saved opening
 anchors are still readable for replay. New messages never hide main text.
 

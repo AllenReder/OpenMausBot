@@ -47,6 +47,12 @@ describe("a call's keys beside the chat", () => {
 
 describe("the messages a call reads aloud", () => {
   const ids = (list: Array<{ id: string }>) => list.map((message) => message.id);
+  it("ignores display-only speech without masking a reply or a spoken tool step", () => {
+    const seen = new Set(["start"]);
+    const update = { id: "progress", displayOnly: true };
+    expect(newSince([{ id: "start" }, update], seen)).toEqual([]);
+    expect(ids(newSince([{ id: "start" }, { id: "step" }, { id: "answer" }, update], seen))).toEqual(["step", "answer"]);
+  });
   it("are the new ones after what it saw, never older history loaded above", () => {
     const seen = new Set(["m3", "m4"]);
     expect(ids(newSince([{ id: "m1" }, { id: "m2" }, { id: "m3" }, { id: "m4" }], seen))).toEqual([]);

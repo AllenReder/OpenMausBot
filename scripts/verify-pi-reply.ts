@@ -42,6 +42,7 @@ const marker = join(home, "unwanted-tool");
 const file = join(home, "sample.txt");
 writeFileSync(file, "Synthetic read result");
 let mainCalls = 0;
+let helperStarted = false;
 const provider = createServer(async (req, res) => {
   let body = "";
   for await (const chunk of req) body += chunk;
@@ -74,6 +75,13 @@ const provider = createServer(async (req, res) => {
   const args = scenario === "bad" ? '{"path":' : JSON.stringify({ path });
   const truncated = opening && scenario === "length";
   if (scenario) {
+    // Race the responses only after both requests have reached this fixture.
+    // Otherwise a cold Pi import can be cancelled before this probe even starts.
+    if (isHelper) helperStarted = true;
+    if (step === 1) {
+      for (let i = 0; i < 100 && !helperStarted; i++) await delay(15);
+      assert.ok(helperStarted, scenario);
+    }
     if (isHelper && scenario === "running") {
       for (let i = 0; i < 100 && !existsSync(join(home, "running.txt.started")); i++) await delay(15);
       assert.ok(existsSync(join(home, "running.txt.started")));
@@ -82,7 +90,7 @@ const provider = createServer(async (req, res) => {
       for (let i = 0; i < 100 && mainCalls < 2; i++) await delay(15);
     }
     if (isHelper && ["main-first", "timeout"].includes(scenario)) await delay(1800);
-    if (step) await delay(scenario === "main-first" ? 250 : 450);
+    if (step) await delay(opening && scenario === "expired" ? 1800 : scenario === "main-first" ? 250 : 450);
   } else if (updates && step) await delay(step === 1 ? 1400 : 6800);
   if (slow) writeFileSync(path, "Synthetic read result");
   const total = Math.ceil((bytes(payload.tools) + bytes(payload.input)) / 4);
@@ -152,7 +160,7 @@ env.OMB_PI_REPLY_DIAGNOSTICS = "1";
 mkdirSync(join(home, "tmp"), { recursive: true });
 writeFileSync(join(home, "config.json"), JSON.stringify({
   instances: { pi: { driver: "piAgent", config: { cli: races ? wrapper : executable } } },
-  chatUpdates: { enabled: updates, ...(races ? { timeoutMs: 1000 } : {}) },
+  chatUpdates: { enabled: updates, ...(races ? { timeoutMs: 3000 } : {}) },
   smartVoice: { enabled: voice },
   tts: { provider: "chatterbox", baseUrl: "http://127.0.0.1:" + port, voice: "fixture" },
 }));
@@ -261,9 +269,11 @@ try {
   console.log({ requests: requests.length, booked, cached, note, delivered });
   if (races) {
     assert.ok(updates && !voice, "Use --updates without --voice for race checks");
-    for (const scenario of ["main-first", "terminal", "substantive", "after-tool", "running", "timeout", "late", "length", "bad", "skip", ...(chat ? ["same-frame", "interleaved", "tool"] : [])]) {
+    await api("config", "PUT", { chatUpdates: { timeoutMs: 1000 } });
+    for (const scenario of ["main-first", "terminal", "expired", "substantive", "after-tool", "running", "timeout", "late", "length", "bad", "skip", ...(chat ? ["same-frame", "interleaved", "tool"] : [])]) {
       const offset = logs.length;
       probe = scenario;
+      helperStarted = false;
       mainCalls = 0;
       const before = requests.length;
       const { bot: next } = await api("bots", "POST", { name: "Probe " + scenario });
@@ -276,7 +286,7 @@ try {
         rows = (await api("threads/" + next.threadId + "/messages")).messages;
       } while (!rows.some(row => row.turnTerminal) && Date.now() < until);
       if (scenario === "running" || scenario === "timeout") assert.ok(existsSync(join(home, scenario + ".txt.started")));
-      if (scenario === "timeout") assert.match(logs.slice(offset), /"status":"timeout"/);
+      if (scenario === "timeout" || scenario === "expired") assert.match(logs.slice(offset), /"status":"timeout"/);
       assert.equal(rows.find(row => row.turnTerminal)?.text, "Done.", scenario);
       const mixed = ["substantive", "after-tool", "same-frame", "interleaved"].includes(scenario);
       assert.deepEqual(rows.filter(row => row.displayOnly).map(row => row.text), scenario === "running" ? ["Checking the example."] : [], scenario);

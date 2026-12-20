@@ -53,10 +53,10 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
     const deadline = Date.now() + timeoutMs;
     const text = await request({ ...options, timeoutMs }, task, kind);
     if (!text) return;
-    if (Date.now() >= deadline) return replyLog(turnId, kind, "timeout");
     const deliver = () => {
       try {
         if (token !== version || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
+        if (Date.now() >= deadline) return replyLog(turnId, kind, "timeout");
         store.appendMessage(threadId, { role: "bot", kind: "text", turnId, requestMessageId, text, displayOnly: true });
         sent.add(text);
         quietUntil = Date.now() + interval;
