@@ -466,8 +466,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
     | { kind: "image"; path: string; mime: string; name?: string; source?: string; fromTool?: true }
     | { kind: "file"; path: string; mime: string; name: string; source?: string }
     /** `text` is the words the note speaks (secret-redacted when stored): clients show it behind a
-     * collapsed transcript, never as message body, and the model's replay folds it back after `text`. */
-    | { kind: "audio"; path: string; mime: string; durationMs?: number; text?: string }
+     * collapsed transcript, never as message body, and only original speech enters model replay. */
+    | { kind: "audio"; path: string; mime: string; durationMs?: number; text?: string; derived?: true }
   >;
   card?: OptionCardData;
   /** widget rows (kind "widget"): a bot-authored UI tree. `text` is its

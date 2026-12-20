@@ -2,6 +2,7 @@
 // (`pi --mode rpc`), not ACP. pi is BYOK and reads auth.json from its agent folder itself, so this driver
 // holds no key; resumeCursor is pi's `sessionFile` (launched with --session). A conversation's process is kept between
 // its turns (pi-warm.ts) and can be started before its first message (prestart).
+import { openPiReply } from "./pi-reply.ts";
 import { readFileSync } from "node:fs";
 
 import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -194,6 +195,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         throw new Error("local computer control requires the interactive approval broker");
       }
       const turnId = newId();
+      let endReply: (() => void) | undefined;
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
       let settled = false;
@@ -253,11 +255,14 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           ended.rejectWaiters(new Error("pi turn ended"));
           active.delete(threadId);
           flushAssistantText();
+          if (!keep) turn.piReply?.register(turnId);
           emit({
             ...base(threadId, turnId),
             type: "turn.completed",
             ...outcome,
           });
+          turn.piReply?.register(turnId);
+          endReply?.();
         })();
         void completion.catch((error: Error) => {
           completion = null;
@@ -549,6 +554,9 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         next.roster = turn.systemRoster ?? "";
         try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
+          endReply?.();
+          const helper = turn.piReply;
+          if (helper) endReply = openPiReply(next.privateDir, turnId, helper.policy, request => helper.register(turnId, request));
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
           void accepted.then(
             () => {

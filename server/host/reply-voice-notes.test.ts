@@ -1,3 +1,4 @@
+import { contextText } from "../delta-context.ts";
 import { expect, it, vi } from "vitest";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Message } from "../store.ts";
@@ -29,6 +30,7 @@ function harness(messages: Message[], cfg: AppConfig = { tts: { everyReply: true
   const appended: Array<Omit<Message, "id" | "at">> = [];
   const deps = {
     store: {
+      bot: vi.fn((): BotRecord | null => bot),
       messagesFor: () => messages,
       activePath: () => messages,
       insertMessageAfter: vi.fn((_thread: string, after: string | undefined, message: Omit<Message, "id" | "at">) => {
@@ -36,7 +38,7 @@ function harness(messages: Message[], cfg: AppConfig = { tts: { everyReply: true
         messages.splice(at, 0, { id: `inserted${at}`, at: 0, ...message } as Message);
         return messages[at]!;
       }),
-      patchMessage: vi.fn((_thread: string, id: string, patch: Partial<Message>) => { Object.assign(messages.find((m) => m.id === id)!, patch); return null; }),
+      patchMessage: vi.fn((_thread: string, id: string, patch: Partial<Message>) => { Object.assign(messages.find((m) => m.id === id)!, patch); return messages.find(m => m.id === id); }),
       appendMessage: vi.fn((_thread: string, message: Omit<Message, "id" | "at">) => { appended.push(message); return message as Message; }),
     },
     config: () => cfg,
@@ -119,4 +121,98 @@ it("stays quiet about a turn the harness continues, and about one stopped withou
     await notes.turnSettled({ bot, threadId: "th", turnId: "t1", stoppedByPerson: false, internal: false, ending });
     expect(deps.speak).toHaveBeenCalledWith(expect.anything(), "Working on it.", undefined);
   }
+});
+
+const settled = { bot, threadId: "th", turnId: "t1", stoppedByPerson: false, internal: false };
+function smartFixture(provider = "minimax") {
+  const messages: Message[] = [{ id: "final", role: "bot", at: 1, kind: "text", turnId: "t1", text: "Complete report", turnTerminal: true, turnSucceeded: true }];
+  return { ...harness(messages, { tts: { provider }, smartVoice: { enabled: true, prompt: "Be succinct" } } as AppConfig), messages };
+}
+
+it.each([undefined, "auto", "always"] as const)("requests a separate script with mode %s and never reads the full answer on failure", async mode => {
+  const { notes, deps } = smartFixture();
+  deps.config().smartVoice = { enabled: true, mode, prompt: "  " };
+  const generate = vi.fn(async (_options: unknown, _task: string) => undefined);
+  notes.register("t1", generate);
+  await notes.turnSettled(settled);
+  const task = generate.mock.calls[0][1];
+  expect(task.includes("SKIP")).toBe(mode !== "always");
+  expect(task.includes("Choose voice")).toBe(mode !== "always");
+  expect(task).toContain("one or two conversational sentences");
+  expect(deps.speak).not.toHaveBeenCalled();
+});
+
+it.each(["minimax", "openai"])("keeps derived speech visible but out of replay for %s", async provider => {
+  const { notes, deps, messages } = smartFixture(provider);
+  const generate = vi.fn(async () => "(laughs) Done.");
+  notes.register("t1", generate);
+  await Promise.all([notes.turnSettled(settled), notes.turnSettled(settled)]);
+  expect(generate).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/Complete report[\s\S]*Be succinct/));
+  expect(deps.speak).toHaveBeenCalledTimes(1);
+  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), provider === "minimax" ? "(laughs) Done." : "Done.", undefined);
+  expect(messages[0].attachments?.[0]).toMatchObject({ text: "Done.", derived: true });
+  expect(contextText(messages[0])).toBe("Complete report");
+  messages[0].attachments!.push({ kind: "audio", path: "/manual", mime: "audio/mpeg", text: "Manual note" });
+  expect(contextText(messages[0])).toBe("Complete report\n\nManual note");
+});
+
+it("honors a bot opt-out for smart notes without changing every-reply playback", async () => {
+  const { notes, deps, messages } = smartFixture();
+  const muted = { ...bot, voiceNotes: false };
+  deps.store.bot.mockReturnValue(muted);
+  const request = vi.fn(async () => "Note.");
+  notes.register("t1", request);
+  await notes.turnSettled(settled);
+  expect(request).not.toHaveBeenCalled();
+  expect(deps.speak).not.toHaveBeenCalled();
+  await notes.turnSettled({ ...settled, bot: { ...muted, voiceNoteEveryReply: true } });
+  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), "Complete report", undefined);
+  expect(messages[0].attachments).toHaveLength(1);
+});
+
+it.each(["provider", "voice", "default voice", "permission", "every reply", "disabled", "not ready", "deleted"])("drops a pending script after a change to %s", async change => {
+  const { notes, deps } = smartFixture();
+  notes.register("t1", async () => {
+    if (change === "provider") deps.config().tts!.provider = "openai";
+    if (change === "voice") deps.store.bot.mockReturnValue({ ...bot, voice: "new" });
+    if (change === "default voice") deps.config().tts!.voice = "new";
+    if (change === "permission") deps.store.bot.mockReturnValue({ ...bot, voiceNotes: false });
+    if (change === "every reply") deps.config().tts!.everyReply = true;
+    if (change === "disabled") deps.config().smartVoice!.enabled = false;
+    if (change === "not ready") deps.voiceReady.mockReturnValue(false);
+    if (change === "deleted") deps.store.bot.mockReturnValue(null);
+    return "(laughs) Done.";
+  });
+  await notes.turnSettled(settled);
+  expect(deps.speak).not.toHaveBeenCalled();
+  expect(deps.save).not.toHaveBeenCalled();
+});
+
+it("discards speech synthesized after permission was withdrawn", async () => {
+  const { notes, deps } = smartFixture();
+  notes.register("t1", async () => "Done.");
+  deps.speak.mockImplementationOnce(async () => {
+    deps.store.bot.mockReturnValue({ ...bot, voiceNotes: false });
+    return { bytes: Buffer.from("mp3"), mime: "audio/mpeg" };
+  });
+  await notes.turnSettled(settled);
+  expect(deps.speak).toHaveBeenCalledOnce();
+  expect(deps.save).not.toHaveBeenCalled();
+});
+
+it.each(["stop", "internal", "skip", "failure", "branch", "manual", "new turn"])("handles smart voice %s", async mode => {
+  const { notes, deps, messages } = smartFixture();
+  notes.register("t1", async () => mode === "skip" ? undefined : "Done.");
+  deps.speak.mockImplementationOnce(async () => {
+    if (mode === "failure") throw new Error("offline");
+    if (mode === "branch") messages.pop();
+    if (mode === "manual") messages[0].attachments = [{ kind: "audio", path: "manual", mime: "audio/mpeg" }];
+    if (mode === "new turn") messages.push({ ...messages[0], id: "next", turnId: "t2" });
+    return { bytes: Buffer.from("mp3"), mime: "audio/mpeg" };
+  });
+  await notes.turnSettled({ ...settled, stoppedByPerson: mode === "stop", internal: mode === "internal" });
+  if (mode === "new turn") {
+    expect(messages[0].attachments).toHaveLength(1);
+    expect(messages[1].attachments).toBeUndefined();
+  } else expect(deps.save).not.toHaveBeenCalled();
 });
