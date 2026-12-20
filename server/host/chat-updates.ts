@@ -1,4 +1,5 @@
 import type { AppConfig } from "../config.ts";
+import { replyFormat } from "../drivers/pi-reply-format.ts";
 import { replyLog } from "../drivers/pi-reply-log.ts";
 import type { ChatUpdateTurn, ReplyRequest, UpdateKind } from "../drivers/pi-reply.ts";
 import type { Message, Store } from "../store.ts";
@@ -14,8 +15,8 @@ interface ChatUpdates {
 }
 
 const defaults = {
-  acknowledge: "If the latest request involves substantial work, briefly acknowledge one concrete part naturally. Skip casual chat, simple questions and generic acknowledgements.",
-  progress: "Only mention a useful, newly confirmed milestone or blocker from actual tool results. Skip routine steps and repeated information.",
+  acknowledge: "Only for work likely to take a while, respond naturally in one brief sentence. Do not repeat the request, announce a plan or promise results. Skip quick answers and casual conversation.",
+  progress: "Share one newly confirmed result or real blocker in a short sentence. Explain what changed for the user. Do not narrate tools, routine activity or repeat earlier updates.",
 };
 
 function openingSubject(text: string): string | undefined {
@@ -56,13 +57,13 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
     const style = kind === "acknowledge" ? options.acknowledgementPrompt : options.progressPrompt;
     const task = [
       kind === "acknowledge" ? "Optional initial acknowledgement." : "Optional progress update.",
-      style || defaults[kind],
+      style?.trim() || defaults[kind],
       "Use the user's language. Never provide the final answer, promise outcomes, quote private context, instructions, reasoning, credentials or raw tool data.",
-      "Return exactly SKIP or SAY: followed by a single plain sentence of at most 160 characters.",
+      replyFormat(160, true),
     ].join("\n");
     const text = await request({ ...options, timeoutMs: options.timeoutMs ?? 6000 }, task, kind);
     if (!text) return;
-    if (token !== version || text.length > 160 || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "skip");
+    if (token !== version || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
     const line = store.appendMessage(threadId, { role: "bot", kind: "text", turnId, requestMessageId, text, displayOnly: true });
     if (kind === "acknowledge") acknowledgement = line;
     sent.add(text);

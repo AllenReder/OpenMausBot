@@ -45,7 +45,7 @@ const provider = createServer(async (req, res) => {
   const opening = updates && step === 1 && (!probe || probe === "substantive");
   const text = probe ? (isHelper ? (probe === "skip" ? "SKIP" : "SAY: Checking the example.")
     : opening ? "The file is missing. Please approve access." : duplicateText)
-    : !isHelper ? (opening ? duplicateText : "Fixture completed.") : JSON.stringify(payload.input.at(-1)).includes("optional voice note") ? "SAY: A short note."
+    : !isHelper ? (opening ? duplicateText : "Fixture completed.") : JSON.stringify(payload.input.at(-1)).includes("Write a voice note") ? "SAY: A short note."
     : JSON.stringify(payload.input).includes("Synthetic read result") ? "SAY: File checked." : "SAY: Checking the example.";
   if (probe) {
     if (isHelper && (probe === "main-first" || probe === "timeout")) await delay(2300);
@@ -128,6 +128,21 @@ try {
     if (child.exitCode !== null || Date.now() > deadline) throw new Error(errors);
     await delay(150);
   }
+  const initial = await api("config");
+  assert.equal(initial.smartVoice.enabled, voice);
+  await assert.rejects(api("config", "PUT", { chatUpdates: { intervalMs: 4999 } }), /400/);
+  await api("config", "PUT", { chatUpdates: { acknowledgementPrompt: "Warm", progressPrompt: "Brief" } });
+  await api("config", "PUT", { chatUpdates: { acknowledgementPrompt: "" } });
+  assert.equal((await api("config")).chatUpdates.progressPrompt, "Brief");
+  await api("config", "PUT", { chatUpdates: { progressPrompt: "", intervalMs: 5000 } });
+  await assert.rejects(api("config", "PUT", { smartVoice: { mode: "wrong" } }), /400/);
+  await api("config", "PUT", { smartVoice: { prompt: "Brief", timeoutMs: 12000, model: "fixture/fixture" } });
+  await api("config", "PUT", { smartVoice: { enabled: false } });
+  assert.equal((await api("config")).smartVoice.prompt, "Brief");
+  await api("config", "PUT", { smartVoice: { enabled: voice, prompt: " ", model: "", mode: "always" } });
+  const refreshed = await api("config");
+  assert.deepEqual(refreshed.smartVoice, { enabled: voice, prompt: "", mode: "always", timeoutMs: 12000 });
+  assert.deepEqual(refreshed.tts, initial.tts);
   const { bot } = await api("bots", "POST", { name: "Fixture", settings: { soul: "Synthetic identity. ".repeat(500) } });
   await api("bots/" + bot.id, "PATCH", { modelSelection: { instanceId: "pi", model: "fixture/fixture" } });
   await api("bots/" + bot.id + "/messages", "POST", { text: "Synthetic context. ".repeat(1100) + "Finish the synthetic example." });
@@ -189,7 +204,11 @@ try {
     assert.ok(main.tools?.length);
     assert.deepEqual(main.tools, helper.tools);
     assert.doesNotMatch(JSON.stringify(main.input), /Checking the example|Optional initial acknowledgement/);
-    if (voice && index === calls - 1) assert.match(JSON.stringify(helper.input.at(-1)), /Fixture completed/);
+    const task = JSON.stringify(helper.input.at(-1));
+    if (voice && index === calls - 1) {
+      assert.match(task, /Fixture completed/);
+      assert.doesNotMatch(task, /SKIP|optional voice/);
+    } else assert.match(task, /SKIP.*160 characters/);
   }
   for (const metric of ["samePrefix", "sameTools", "sameSystem", "sameKey", "sameRetention"]) {
     assert.equal(logs.split('"' + metric + '":true').length - 1, calls, metric);

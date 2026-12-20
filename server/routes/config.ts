@@ -223,6 +223,9 @@ export function createConfigRoutes(deps: ConfigRouteDeps): RouteHandler {
       }
       if (hostedModels && ["instances", "anthropic", "openai", "openrouter", "openaiCompat", "xai", "mistral", "minimax", "cerebras", "groq", "greenference", "modelgo", "meta", "opencodeGo"].some(key => Object.hasOwn(body, key))) return json(res, 403, { error: HOSTED_PROVIDER_SETTINGS_ERROR });
       const patch = parseConfigPatchForPerson(body);
+      if ((patch.smartVoice || patch.chatUpdates) && (!auth.scopes.includes("admin") || hostedModels || (deps.cloudTeam && !(auth.kind === "session" && auth.session.teamRole === "owner")))) {
+        return json(res, 403, { error: "Only the host administrator can configure Pi replies." });
+      }
       if (deps.cloudTeam && patch.browserEngine?.egress?.proxy !== undefined && !(auth.kind === "session" && auth.session.teamRole === "owner")) {
         return json(res, 403, { error: "Only the Team Cloud owner can configure the browser proxy." });
       }

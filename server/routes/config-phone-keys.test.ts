@@ -20,6 +20,13 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
   return replies[0];
 }
 
+it("restricts host reply settings to administrators on the computer", async () => {
+  for (const caller of [standalone, viaDesktop, { auth: { kind: "loopback", scopes: ["client"] } as RequestAuth, headers: {} }]) {
+    expect((await put(caller, { chatUpdates: { enabled: true } })).status).toBe(403);
+    expect((await put(caller, { smartVoice: { enabled: true } })).status).toBe(403);
+  }
+});
+
 const SENTENCE = "From a phone, only API keys, your profile photo, About me, privacy, optional features and the image and video models can be changed. Change other settings on your computer.";
 
 describe.each([["through the desktop app", viaDesktop], ["through the standalone companion", standalone]])("config writes from a paired phone %s", (_name, phone) => {

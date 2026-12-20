@@ -1,6 +1,14 @@
 # Optional Pi chat updates
 
-In the test host's config.json add a top-level object, then restart that host.
+With Advanced mode on, in desktop or web Settings → Bots, enable Instant replies and progress.
+The switch applies across the host. Edit the two instructions separately.
+Blur to save and clear to restore defaults. Advanced settings include the
+minimum silence, model, reasoning effort and timeout. Check the values after
+reopening settings. Paired phones receive ordinary messages from this host.
+Both jobs may return SKIP, or a single line starting with `SAY: ` followed by
+up to 160 characters. Invalid output is dropped.
+
+Alternatively, edit the isolated test host's config.json and restart it.
 
 ```json
 {

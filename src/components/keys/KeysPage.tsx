@@ -8,6 +8,7 @@ import { t } from "@/lib/i18n";
 import { LiveProviderSettings } from "../LiveProviderSettings";
 import { VoiceCallPauseSetting } from "../VoiceCallPauseSetting";
 import { LiveDefaultVoiceSetting, ReadAloudDefaultVoiceSetting } from "../VoiceDefaultsSetting";
+import { PiReplySettings } from "../PiReplySettings";
 import { VoiceEveryReplySetting } from "../VoiceEveryReplySetting";
 import { VoicePlaybackRateSetting } from "../VoicePlaybackRateSetting";
 import { VoiceHearingSetting } from "../VoiceHearingSetting";
@@ -120,7 +121,7 @@ function KeySection({ id, rows, open, onToggle }: { id: KeySectionId; rows: KeyE
         {id === "voice" && <LiveDefaultVoiceSetting />}
         {id === "voice" && <VoicePlaybackRateSetting />}
         {id === "voice" && <VoiceCallPauseSetting />}
-        {id === "voice" && <VoiceEveryReplySetting />}
+        {id === "voice" && <><VoiceEveryReplySetting /><PiReplySettings /></>}
         {id === "voice" && <VoiceHearingSetting />}
         {id === "voice" && <MicrophoneSetting />}
       </div>
@@ -199,7 +200,7 @@ export function KeysPage({ bare = false, exclude = [] }: { bare?: boolean; exclu
                   {id === "voice" && <LiveDefaultVoiceSetting />}
                   {id === "voice" && <VoicePlaybackRateSetting />}
                   {id === "voice" && <VoiceCallPauseSetting />}
-                  {id === "voice" && <VoiceEveryReplySetting />}
+                  {id === "voice" && <><VoiceEveryReplySetting /><PiReplySettings /></>}
                   {id === "voice" && <VoiceHearingSetting />}
                   {id === "voice" && <MicrophoneSetting />}
                 </div>

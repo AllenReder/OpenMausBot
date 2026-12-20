@@ -128,6 +128,19 @@ function smartFixture(provider = "minimax") {
   return { ...harness(messages, { tts: { provider }, smartVoice: { enabled: true, prompt: "Be succinct" } } as AppConfig), messages };
 }
 
+it.each([undefined, "auto", "always"] as const)("requests a separate script with mode %s and never reads the full answer on failure", async mode => {
+  const { notes, deps } = smartFixture();
+  deps.config().smartVoice = { enabled: true, mode, prompt: "  " };
+  const generate = vi.fn(async (_options: unknown, _task: string) => undefined);
+  notes.register("t1", generate);
+  await notes.turnSettled(settled);
+  const task = generate.mock.calls[0][1];
+  expect(task.includes("SKIP")).toBe(mode !== "always");
+  expect(task.includes("Choose voice")).toBe(mode !== "always");
+  expect(task).toContain("one or two conversational sentences");
+  expect(deps.speak).not.toHaveBeenCalled();
+});
+
 it.each(["minimax", "openai"])("keeps derived speech visible but out of replay for %s", async provider => {
   const { notes, deps, messages } = smartFixture(provider);
   const generate = vi.fn(async () => "(laughs) Done.");

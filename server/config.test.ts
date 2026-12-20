@@ -1050,6 +1050,8 @@ describe("saving the newer sections", () => {
       live: { key: "live-fixture" },
       imageGen: { key: "image-fixture" },
       videoGen: { maxPerTurn: 2 },
+      chatUpdates: { enabled: true, intervalMs: 5000, progressPrompt: "Brief" },
+      smartVoice: { enabled: true, mode: "always", prompt: "Brief" },
       everyBotRules: "Be kind.",
       profile: { name: "Fixture Person" },
       language: "fr",

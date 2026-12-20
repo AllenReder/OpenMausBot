@@ -1,3 +1,4 @@
+import { parseReply } from "./pi-reply-format.ts";
 import { replyLog, replyOutcome } from "./pi-reply-log.ts";
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
@@ -5,6 +6,7 @@ import { PiRunUsage, type PiUsage, type TurnUsage } from "./pi-usage.ts";
 
 export interface ReplyOptions {
   model?: string;
+  mode?: "auto" | "always";
   prompt?: string;
   effort?: "low" | "medium" | "high";
   timeoutMs?: number;
@@ -31,7 +33,7 @@ export interface ChatUpdateTurn {
 // host chooses a turn, a target message and the instruction sent to this process.
 export function openPiReply(directory: string, turnId: string, policy: ReplyPolicy, register: (request: ReplyRequest) => void, update?: ChatUpdateTurn["ready"]) {
   let client: Socket | undefined;
-  let pending: { id: number; job: ReplyJob; resolve(value?: string): void; timer: NodeJS.Timeout } | undefined;
+  let pending: { id: number; job: ReplyJob; optional: boolean; resolve(value?: string): void; timer: NodeJS.Timeout } | undefined;
   let sequence = 0;
   let settled = false;
   const finish = (text?: string) => {
@@ -51,16 +53,16 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
     client?.destroy();
     finish();
   };
-  const requestAt = (expectedStep?: number): ReplyRequest => ({ model, effort = "low", timeoutMs = 12000 }, task, job = "smart-voice") => new Promise(resolve => {
+  const requestAt = (expectedStep?: number): ReplyRequest => ({ model, mode, effort = "low", timeoutMs = 12000 }, task, job = "smart-voice") => new Promise(resolve => {
     replyLog(turnId, job, "trigger", undefined, undefined, expectedStep);
     if (!client || client.destroyed || pending || (settled && job !== "smart-voice")) {
-      replyLog(turnId, job, "skip");
+      replyLog(turnId, job, "filtered");
       return resolve(undefined);
     }
     try {
       policy.check();
       const id = ++sequence;
-      pending = { id, job, resolve, timer: setTimeout(() => {
+      pending = { id, job, optional: job !== "smart-voice" || mode !== "always", resolve, timer: setTimeout(() => {
         if (job !== "smart-voice") return cancelUpdate("timeout");
         replyLog(turnId, job, "timeout");
         close();
@@ -90,9 +92,9 @@ export function openPiReply(directory: string, turnId: string, policy: ReplyPoli
     if (comparison) replyLog(turnId, pending.job, "prefix", undefined, comparison, step);
     if (run.usage) replyLog(turnId, pending.job, "usage", run.usage, undefined, step);
     if (run.usage && typeof model === "string" && model.length <= 256) policy.book(model, run.usage, run.cost, pending.job);
-    const words = !status && typeof text === "string" && /^SAY: [^\r\n]{1,320}$/u.test(text) ? text.slice(5).trim() : undefined;
-    if (!words) replyLog(turnId, pending.job, status === "stale" ? "cancelled" : replyOutcome(status, text));
-    finish(words);
+    const result = status ? { status: replyOutcome(status) } : parseReply(text, pending.job === "smart-voice" ? 320 : 160, pending.optional);
+    if (!("body" in result)) replyLog(turnId, pending.job, status === "stale" ? "cancelled" : result.status);
+    finish("body" in result ? result.body : undefined);
     if (settled) close();
   };
   const server = createServer((socket) => {
