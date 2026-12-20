@@ -117,7 +117,7 @@ let errors = "";
 child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-1500); });
 async function api(path: string, method = "GET", body?: unknown) {
   const response = await fetch(base + "/api/" + path, {
-    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    method, headers: { "content-type": "application/json" }, ...(method === "GET" ? {} : { body: JSON.stringify(body) }),
   });
   if (!response.ok) throw new Error(path + " " + response.status + " " + (await response.text()).slice(0, 300));
   return response.json();

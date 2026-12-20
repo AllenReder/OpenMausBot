@@ -37,3 +37,16 @@ export const ttsConfigSchema = z.object({
 });
 
 export type TtsConfig = z.output<typeof ttsConfigSchema>;
+
+export function ttsConfigWithEnv(saved?: TtsConfig): TtsConfig {
+  const config = { ...saved };
+  if (process.env.OMB_TTS_KEY !== undefined) config.key = process.env.OMB_TTS_KEY;
+  const presetVoice = process.env.OMB_TTS_DEFAULT_VOICE?.trim();
+  if (presetVoice && !config.voice?.trim() && (config.provider ?? "elevenlabs") === "elevenlabs") config.voice = presetVoice;
+  if (process.env.OMB_FISH_AUDIO_API_KEY !== undefined) config.fishKey = process.env.OMB_FISH_AUDIO_API_KEY;
+  if (process.env.OMB_GEMINI_API_KEY !== undefined) config.geminiKey = process.env.OMB_GEMINI_API_KEY;
+  if (process.env.OMB_CARTESIA_API_KEY !== undefined) config.cartesiaKey = process.env.OMB_CARTESIA_API_KEY;
+  if (process.env.OMB_MINIMAX_TTS_API_KEY !== undefined) config.minimaxKey = process.env.OMB_MINIMAX_TTS_API_KEY;
+  if (process.env.OMB_MINIMAX_CN_TTS_API_KEY !== undefined) config.minimaxCnKey = process.env.OMB_MINIMAX_CN_TTS_API_KEY;
+  return config;
+}

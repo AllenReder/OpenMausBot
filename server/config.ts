@@ -35,7 +35,8 @@ import { forgetRecoveredConfigWarning, parseStoredConfigWith, readStoredConfig }
 import { deciderConfigSchema, deciderPatchSchema, type DeciderConfig } from "./decider/config.ts";
 import { applyOpenAiCompatHeaderDefaults, openAiCompatConfigHeadersSchema, type OpenAICompatCustomHeadersConfig } from "./drivers/openai-compat-headers.ts";
 import { fishKeyFromLiveKey, liveConfigSchema, liveConfigWithEnv, liveSettingEnv, type LiveConfig } from "./live-config.ts";
-import { ttsConfigSchema, type TtsConfig } from "./tts/config.ts";
+import { normalizeReply, replyKeys, replyPatch, replyStored, type ReplySettings } from "./pi-reply-config.ts";
+import { ttsConfigWithEnv, ttsConfigSchema, type TtsConfig } from "./tts/config.ts";
 export { FISH_TTS_MODELS, type FishTtsModel } from "./tts/config.ts";
 import { browserEngineConfigSchema, browserEnginePatchSchema, browserProfileSchema, isValidCdpTarget, legacyBrowserProfileSchema, type BrowserEngineConfig, type BrowserProfile } from "./browser/config.ts";
 export type { BrowserProfile } from "./browser/config.ts";
@@ -375,26 +376,8 @@ const appConfigSchema = z.object({
   /** Loose on purpose: one bad server entry is skipped later, never fails the whole file. */
   mcpServers: z.record(z.string(), z.unknown()).optional(),
 });
-const replyOptionsSchema = z.object({
-  enabled: z.boolean(),
-  model: z.string().trim().regex(/^[^/\s]+\/\S+$/).max(256).optional(),
-  prompt: z.string().trim().max(4000).optional(),
-  effort: z.enum(["low", "medium", "high"]).optional(),
-  timeoutMs: z.number().int().min(500).max(30000).optional(),
-});
-const smartVoiceSchema = replyOptionsSchema.extend({ mode: z.enum(["auto", "always"]).optional() });
-const chatUpdatesSchema = replyOptionsSchema.omit({ prompt: true }).extend({
-  acknowledgementPrompt: replyOptionsSchema.shape.prompt,
-  progressPrompt: replyOptionsSchema.shape.prompt,
-  intervalMs: z.number().int().min(5000).max(600000).optional(),
-});
-const replyPatch = {
-  chatUpdates: chatUpdatesSchema.partial().extend({ model: replyOptionsSchema.shape.model.or(z.literal("")) }).strict().optional(),
-  smartVoice: smartVoiceSchema.partial().extend({ model: replyOptionsSchema.shape.model.or(z.literal("")) }).strict().optional(),
-};
 const storedAppConfigSchema = appConfigSchema.extend(helperStoredShape).extend({
-  chatUpdates: chatUpdatesSchema.optional(),
-  smartVoice: smartVoiceSchema.optional(),
+  ...replyStored,
   vpsServers: storedVpsServersSchema,
   browserProfiles: storedBrowserProfilesSchema.optional(),
   /** Loose like mcpServers: a bad provider key is dropped later, never the whole file. */
@@ -409,7 +392,7 @@ const appConfigPatchSchema = appConfigSchema.omit({ instances: true, mcpServers:
   .extend({ ...replyPatch, threads: threadsPatchSchema.optional(), newBots: newBotsPatchSchema.optional(), imageGen: imageGenPatchSchema.optional(), videoGen: videoGenPatchSchema, browserEngine: browserEnginePatchSchema.optional(), decider: deciderPatchSchema.optional(), ...configSwitchesPatchShape }); export const CONFIG_PATCH_FIELDS = appConfigPatchSchema.shape;
 const jsonObjectSchema = z.record(z.string(), z.json());
 
-export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls"> {
+export interface AppConfig extends HelperConfig, ReplySettings, Pick<z.output<typeof appConfigSchema>, "rooms" | "mcp" | "threadTitles" | "memory" | "features" | "onboarding" | "teammateSkills" | "maxTurnToolCalls"> {
   customDomain?: string;
   signIn?: { admins?: string[]; members?: string[] };
   /** Preferred selection for newly created bots; existing bots keep theirs. */
@@ -451,8 +434,6 @@ export interface AppConfig extends HelperConfig, Pick<z.output<typeof appConfigS
   vps?: VpsConfig;
   vpsServers?: VpsServer[];
   opencodeGo?: { apiKey?: string; providerKeys?: Record<string, string> };
-  chatUpdates?: z.output<typeof chatUpdatesSchema>;
-  smartVoice?: z.output<typeof smartVoiceSchema>;
   tts?: TtsConfig;
   decider?: DeciderConfig;
   imageGen?: ImageGenerationConfig;
@@ -726,15 +707,7 @@ export function loadConfig(): AppConfig {
   if (boatSignInUsed(Boolean(cfg.box.token?.trim()))) cfg.box.signIn = true; else delete cfg.box.signIn;
   cfg.opencodeGo = { ...cfg.opencodeGo };
   if (process.env.OPENCODE_API_KEY !== undefined) cfg.opencodeGo.apiKey = process.env.OPENCODE_API_KEY;
-  cfg.tts = { ...cfg.tts };
-  if (process.env.OMB_TTS_KEY !== undefined) cfg.tts.key = process.env.OMB_TTS_KEY;
-  const presetVoice = process.env.OMB_TTS_DEFAULT_VOICE?.trim();
-  if (presetVoice && !cfg.tts.voice?.trim() && (cfg.tts.provider ?? "elevenlabs") === "elevenlabs") cfg.tts.voice = presetVoice;
-  if (process.env.OMB_FISH_AUDIO_API_KEY !== undefined) cfg.tts.fishKey = process.env.OMB_FISH_AUDIO_API_KEY;
-  if (process.env.OMB_GEMINI_API_KEY !== undefined) cfg.tts.geminiKey = process.env.OMB_GEMINI_API_KEY;
-  if (process.env.OMB_CARTESIA_API_KEY !== undefined) cfg.tts.cartesiaKey = process.env.OMB_CARTESIA_API_KEY;
-  if (process.env.OMB_MINIMAX_TTS_API_KEY !== undefined) cfg.tts.minimaxKey = process.env.OMB_MINIMAX_TTS_API_KEY;
-  if (process.env.OMB_MINIMAX_CN_TTS_API_KEY !== undefined) cfg.tts.minimaxCnKey = process.env.OMB_MINIMAX_CN_TTS_API_KEY;
+  cfg.tts = ttsConfigWithEnv(cfg.tts);
   cfg.decider = { ...cfg.decider };
   if (process.env.OMB_JEV_API_KEY !== undefined) cfg.decider.key = process.env.OMB_JEV_API_KEY; if (process.env.OMB_CUSTOM_DECIDER_KEY !== undefined) cfg.decider.customKey = process.env.OMB_CUSTOM_DECIDER_KEY;
   if (process.env.OMB_OPENROUTER_DECIDER_KEY !== undefined) cfg.decider.openrouterKey = process.env.OMB_OPENROUTER_DECIDER_KEY; if (process.env.OMB_WORKERS_AI_TOKEN !== undefined) cfg.decider.workersAiToken = process.env.OMB_WORKERS_AI_TOKEN;
@@ -878,7 +851,7 @@ export function saveConfig(
   const keepImageModels = keepKeysOutOfImageModels(disk, checkedPatch.imageGen);
   const storedProfiles = storedBrowserProfilesSchema.safeParse(disk.browserProfiles);
   if (storedProfiles.success) disk.browserProfiles = storedProfiles.data;
-  for (const key of ["xai", "anthropic", "mistral", "minimax", "cerebras", "treg", "postiz", "hindsight", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "videoGen", "live", "profile", "rooms", "mcp", "threads", "burst", "threadTitles", "context", "memory", "localVm", "vpsIdle", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor", "privacy"] as const) {
+  for (const key of [...replyKeys, "xai", "anthropic", "mistral", "minimax", "cerebras", "treg", "postiz", "hindsight", "groq", "greenference", "modelgo", "meta", "deepseek", "openai", "openrouter", "openaiCompat", "composio", "box", "opencodeGo", "tts", "decider", "imageGen", "videoGen", "live", "profile", "rooms", "mcp", "threads", "burst", "threadTitles", "context", "memory", "localVm", "vpsIdle", "features", "budgets", "billing", "decisions", "loopGuard", "onboarding", "browserEngine", "newBots", "safetyFloor", "privacy"] as const) {
     const section = checkedPatch[key];
     if (!section) continue;
     const current = jsonObjectSchema.safeParse(disk[key]);
@@ -888,6 +861,7 @@ export function saveConfig(
     for (const [sectionKey, sectionValue] of Object.entries(section as Record<string, unknown>)) {
       if (sectionValue === null && key !== "threadTitles") delete merged[sectionKey];
     }
+    if (Object.hasOwn(replyStored, key)) normalizeReply(merged);
     disk[key] = merged;
   }
   keepImageModels();
@@ -898,13 +872,6 @@ export function saveConfig(
   if (checkedPatch.signIn !== undefined) disk.signIn = checkedPatch.signIn;
   // Replace the section so clearing a backup cannot revive the old selection.
   if (checkedPatch.automaticRecovery !== undefined) disk.automaticRecovery = checkedPatch.automaticRecovery;
-  for (const key of ["smartVoice", "chatUpdates"] as const) {
-    if (!checkedPatch[key]) continue;
-    const existing = jsonObjectSchema.safeParse(disk[key]).data;
-    const next = { enabled: false, ...existing, ...checkedPatch[key] };
-    if (next.model === "") delete next.model;
-    disk[key] = next;
-  }
   if (checkedPatch.cacheKeepWarm !== undefined) disk.cacheKeepWarm = checkedPatch.cacheKeepWarm; if (checkedPatch.usageCaps !== undefined) disk.usageCaps = checkedPatch.usageCaps;
   if (checkedPatch.defaultModelSelection !== undefined) {
     disk.defaultModelSelection = checkedPatch.defaultModelSelection;
