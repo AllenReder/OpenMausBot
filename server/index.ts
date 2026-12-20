@@ -154,12 +154,10 @@ import {
   localVmMode, perBotLocalVmLimitProblem,
   localVmPreservesInstalledApps, localVmResources,
   roomTurnTimeoutMinutes,
-  mcpCallTimeoutMinutes,
   cacheKeepWarmSettings,
   threadEventLogMaxBytes,
   threadEventLogRetentionDays,
   saveConfig,
-  showToolCallsEnabled,
   claudeUserMcpEnabled,
   skillAuthoringEnabled,
   skillReviewEnabled,
@@ -622,6 +620,7 @@ import { viewerTargetId } from "../shared/desktop-viewer.ts";
 import { createComputerPreviews } from "./computer-previews.ts";
 import { createAntigravityLeftoverRoutes } from "./routes/antigravity-leftovers.ts";
 import { createAntigravityAccountRoutes } from "./routes/antigravity-accounts.ts";
+import { configuredFeatures, hostSettings } from "./host/host-settings.ts";
 import { createConfigRoutes } from "./routes/config.ts"; import { createBoatSignInHost } from "./boat-sign-in-host.ts"; import { roomFeedSince } from "./room-feed-since.ts";
 import { createInstanceRoutes } from "./routes/instances.ts";
 import { createMcpConfig } from "./host/mcp-config.ts";
@@ -11475,9 +11474,8 @@ async function perBotLocalVmCountForModeChange(): Promise<number | null> {
 
 function configStatus() {
   // Keys stay write-only: only settings and configured-or-not flags go out.
-  const eventLogMaxBytes = threadEventLogMaxBytes(cfg);
-  const eventLogRetentionDays = threadEventLogRetentionDays(cfg);
   return {
+    ...hostSettings(cfg, !!hostedModels, maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter()))),
     cloudStarter: cloudPlanTier.starter(), waitingForRoom: engineMemory.waiting(), planTurns: starterCaps.status(), awakeLimit: starterAwake.limit(), pausedBots: starterAwake.paused(), pausedByPerson: botHolds.state(), heldBots: botHolds.heldBots(), ...(routines?.schedulerState().unreadable ? { routinesUnreadable: true } : {}), xai: keyStatus(cfg.xai?.key),
     mistral: keyStatus(cfg.mistral?.key), minimax: keyStatus(cfg.minimax?.key),
     cerebras: keyStatus(cfg.cerebras?.key),
@@ -11489,11 +11487,6 @@ function configStatus() {
     openrouter: keyStatus(cfg.openrouter?.key),
     fleet: { available: fleetAvailable(fleetSocketPath()) }, toolGroups: availableToolGroups({ meetings: boat.boatConfigured(cfg), data: dataEngine.installed(), images: true, email: emailHost.available() }),
     edition: editionForSettings(editionStatus()), ...botSandboxField(botBox.sandboxStatus()),
-    budgets: {
-      ...(cfg.budgets?.monthlyUsd !== undefined ? { monthlyUsd: cfg.budgets.monthlyUsd } : {}),
-      ...(cfg.budgets?.warnAtPercent !== undefined ? { warnAtPercent: cfg.budgets.warnAtPercent } : {}),
-    },
-    billing: { currency: cfg.billing?.currency ?? "USD", prices: cfg.billing?.prices ?? {} },
     decisions: { retentionDays: decisionRetentionDays(cfg.decisions?.retentionDays) },
     safetyFloor: { enabled: safetyFloorOn() }, privacy: currentPrivacy(),
     openaiCompat: { ...keyStatus(cfg.openaiCompat?.key), url: cfg.openaiCompat?.url ?? "", ...(cfg.openaiCompat?.customHeaders ? { customHeaders: summarizeCustomHeaders(cfg.openaiCompat.customHeaders) } : {}) },
@@ -11511,52 +11504,24 @@ function configStatus() {
     profile: CLOUD_TEAM ? NOBODY_PROFILE : { name: cfg.profile?.name ?? "", email: cfg.profile?.email ?? "", aboutMe: cfg.profile?.aboutMe ?? "", ...(cfg.profile?.avatarUrl ? { avatarUrl: cfg.profile.avatarUrl } : {}) },
     managedPolicy: managedPolicy.summary(),
     ...(CLOUD_HOME ? { cloudHome: true } : {}), ...(HOSTED_WORKSPACE ? { hostedWorkspace: true } : {}), ...(routineLending() ? { routineLending: true } : {}), ...(CLOUD_TEAM ? { team: { id: CLOUD_TEAM.id, name: CLOUD_TEAM.name, ...(CLOUD_HOME ? { cloudPage: `${CLOUD_HOME.adminOrigin}/cloud` } : {}) } } : {}),
-    language: appLanguage() ?? "", computerName: cfg.computerName ?? "", everyBotRules: cfg.everyBotRules ?? "",
-    rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },
-    mcp: { callTimeoutMinutes: mcpCallTimeoutMinutes(cfg) },
-    automaticRecovery: cfg.automaticRecovery ?? { enabled: false }, threadTitles: { model: cfg.threadTitles?.model ?? null, followUp: cfg.threadTitles?.followUp ?? false, instances: registry.instances().filter((engine) => engine.enabled && engine.generateText && !policyModelRefusal(engine)).map((engine) => engine.instanceId) },
-    smartVoice: hostedModels ? undefined : cfg.smartVoice ?? { enabled: false },
-    cacheKeepWarm: cacheKeepWarmSettings(cfg), teammateSkills: liveTeammateSkillsMode(),
-    newBots: cfg.newBots?.effort ? { effort: cfg.newBots.effort } : {},
-    threads: {
-      maxConcurrentPerBot: maxConcurrentBotThreads(cfg, botThreadsHost(cloudPlanTier.starter())),
-      ...(eventLogMaxBytes !== null ? { eventLogMaxBytes } : {}),
-      ...(eventLogRetentionDays !== null ? { eventLogRetentionDays } : {}),
-    },
-    localVm: {
-      mode: localVmMode(cfg),
-      maxInstances: localVmMaxInstances(cfg),
-      idleTimeoutMinutes: localVmIdleTimeoutMinutes(cfg),
-      preserveInstalledApps: localVmPreservesInstalledApps(cfg),
-    },
+    language: appLanguage() ?? "",
+    threadTitles: { model: cfg.threadTitles?.model ?? null, followUp: cfg.threadTitles?.followUp ?? false, instances: registry.instances().filter((engine) => engine.enabled && engine.generateText && !policyModelRefusal(engine)).map((engine) => engine.instanceId) },
+    teammateSkills: liveTeammateSkillsMode(),
     features: {
-      skillAuthoring: skillAuthoringEnabled(cfg),
-      skillReview: cfg.features?.skillReview === true,
-      skillReviewSteps: skillReviewSteps(cfg),
+      ...configuredFeatures(cfg),
       skillsLibrary: skillsLibraryEnabled(cfg),
       shareLearnedSkills: skillsHost.mode(),
-      showToolCalls: showToolCallsEnabled(cfg),
       browser: builtInBrowserEnabled(cfg),
       sharedComputers: sharedComputersEnabled(cfg),
       claudeUserMcp: claudeUserMcpEnabled(cfg), continueAfterLimit: continueAfterLimitEnabled(cfg),
       claudeUserSkills: claudeUserSkillsEnabled(cfg),
-      autoRecall: autoRecallEnabled(cfg),
-      roomMemoryCapture: roomMemoryCaptureEnabled(cfg),
       parallelRoomJobs: parallelRoomJobsEnabled(cfg),
       savedSteps: savedStepsEnabled(cfg), savedStepsHere: savedSteps.here(), skillBurger: skillBurgerEnabled(cfg), threadTabs: cfg.features?.threadTabs === true, suggestedReplies: cfg.features?.suggestedReplies !== false, promotions: cfg.features?.promotions !== false, pointAndAsk: cfg.features?.pointAndAsk === true, roomFeed: true, roomFeedSince: roomFeedSince(DATA_DIR),
       usbPhoneTakeover: HAS_USB_PORT ? usbPhoneTakeoverEnabled(cfg) : undefined,
     },
-    onboarding: {
-      completedAt: cfg.onboarding?.completedAt ?? "",
-      version: cfg.onboarding?.version ?? 0,
-      reelSeen: cfg.onboarding?.reelSeen === true,
-      hintsSeen: cfg.onboarding?.hintsSeen ?? [],
-      ...(cfg.onboarding?.firstTurnAt ? { firstTurnAt: cfg.onboarding.firstTurnAt } : {}),
-    },
     browserEngine: browserEngineSummary(),
     // partitionId and CDP address are read-only routing metadata: config PATCH cannot select either.
     browserProfiles: browserProfilesForStatus(),
-    signIn: { admins: cfg.signIn?.admins ?? [], members: cfg.signIn?.members ?? [] },
     membership: workspaceMembership(), workspaceBanner: workspaceBannerSummary(),
   };
 }
