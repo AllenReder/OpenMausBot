@@ -80,7 +80,8 @@ default-off switch records each returned helper's visible text before validation
 its stop reason and whether its output passed format validation. It does not log
 reasoning, prompts, tool output, or main responses. The host redacts known secrets;
 the file may still contain private text, so do not share it without reviewing the
-contents. Oversize text is omitted. The file is owner-only and is cleared when it
+contents. The file is not included in workspace exports or installed on restore.
+Oversize text is omitted. The file is owner-only and is cleared when it
 reaches 256 KiB. Disable the switch and remove the file when finished.
 
 ## Paired-device checks still required

@@ -31,11 +31,12 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
   let toolsRunning: (() => boolean) | undefined;
   let candidate: (() => void) | undefined;
   const sent = new Set<string>();
-  function eligible(kind: UpdateKind) {
+  function eligible(kind: UpdateKind, text?: string) {
     if (ended || !current()) return false;
     const path = store.activePath(threadId);
     if (path.findLast(m => m.role === "user" && m.kind === "text")?.id !== requestMessageId) return false;
-    return !path.some(m => m.turnId === turnId && m.kind === "text" && m.role === "bot" && (m.turnTerminal || kind === "acknowledge"));
+    return !path.some(m => m.turnId === turnId && m.kind === "text" && m.role === "bot" &&
+      (m.turnTerminal || kind === "acknowledge" || (text !== undefined && m.text === text)));
   }
   function progressHistory(): string {
     const lines: string[] = [];
@@ -85,7 +86,7 @@ export function createChatUpdates({ store, threadId, turnId, requestMessageId, o
     if (!text) return;
     const deliver = () => {
       try {
-        if (token !== version || sent.has(text) || !eligible(kind) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
+        if (token !== version || sent.has(text) || !eligible(kind, text) || redact(text) !== text) return replyLog(turnId, kind, "filtered");
         if (Date.now() >= deadline) return replyLog(turnId, kind, "timeout");
         store.appendMessage(threadId, { role: "bot", kind: "text", turnId, requestMessageId, text, displayOnly: true });
         sent.add(text);

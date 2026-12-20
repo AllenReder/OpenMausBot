@@ -103,6 +103,24 @@ it("tells only the progress helper what this turn has already shown", async () =
     .toEqual(["Checking now.", "Mail client installed.", "Archive test passed."]);
 });
 
+it.each([false, true])("blocks an exact repeat of a main bubble even if it appeared during generation (%s)", async late => {
+  vi.useFakeTimers();
+  const { turn, store, threadId } = fixture();
+  const text = "校验已通过。";
+  const addMain = () => store.appendMessage(threadId, { role: "bot", kind: "text", text, turnId });
+  if (!late) addMain();
+  turn.ready("progress", async () => {
+    if (late) addMain();
+    return text;
+  });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.activePath(threadId).filter(line => line.text === text)).toHaveLength(1);
+  expect(store.activePath(threadId).some(line => line.displayOnly)).toBe(false);
+  turn.ready("progress", async () => "归档也通过了。");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(store.activePath(threadId).filter(line => line.displayOnly).map(line => line.text)).toEqual(["归档也通过了。"]);
+});
+
 it.each(["stop", "branch", "answer", "new message", "skip", "secret", "timeout"])("drops updates after %s", async mode => {
   const { store, threadId, question, current, turn, update } = fixture();
   update("acknowledge", async () => {

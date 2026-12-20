@@ -7,12 +7,13 @@ import { createServer as createNetServer } from "node:net";
 import { gzipSync } from "node:zlib";
 import { Header } from "tar";
 import { browserProfilesRoot } from "./browser-engine.ts";
+import { PI_REPLY_OUTPUT_FILE } from "./drivers/pi-reply-log.ts";
 import { openRuntimeStore } from "./runtime/store.ts";
 import type { Assignment } from "./runtime/types.ts";
 import { SessionRegistry } from "./sessions.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup,
+  applyPendingWorkspaceRestore, commitPendingWorkspaceRestore, createWorkspaceBackup, createWorkspaceBackupSnapshot, EXCLUDED,
   readLastWorkspaceRestore, readPendingWorkspaceRestoreMetadata, readStagedWorkspaceBackup,
   omittedFromWorkspaceBackup, removeWorkspaceBackupJob, stageWorkspaceBackup,
 } from "./workspace-backup.ts";
@@ -438,6 +439,26 @@ describe("encrypted full workspace backups", () => {
     expect(readJson(join(target, "webhooks.json")).webhooks[0]).toMatchObject({ secretHash: "b".repeat(64), sealedSecret: "DESTINATION_SEALED", enabled: false, verificationPending: false });
     for (const path of authPaths) expect(readFileSync(join(source, path), "utf8")).toBe("SOURCE_SAVED_SECRET");
     expect(readJson(join(source, "webhooks.json")).webhooks[0].secretHash).toBe("a".repeat(64));
+  });
+
+  it("keeps Pi reply diagnostics local, even when restoring a backup made before the exclusion", async () => {
+    const source = directory();
+    const target = directory();
+    writeFileSync(join(source, PI_REPLY_OUTPUT_FILE), "source-only diagnostics", { mode: 0o600 });
+    writeFileSync(join(target, PI_REPLY_OUTPUT_FILE), "destination-only diagnostics", { mode: 0o600 });
+    expect(omittedFromWorkspaceBackup(PI_REPLY_OUTPUT_FILE)).toBe(true);
+
+    const fresh = await createWorkspaceBackup(source, { password: PASSWORD });
+    const newStage = await stageWorkspaceBackup(target, fresh.path, { password: PASSWORD });
+    expect(existsSync(join(target, ".backups", newStage.id, "staged", "data", PI_REPLY_OUTPUT_FILE))).toBe(false);
+
+    expect(EXCLUDED.delete(PI_REPLY_OUTPUT_FILE)).toBe(true);
+    const legacy = await createWorkspaceBackupSnapshot(source, { password: PASSWORD }).finally(() => EXCLUDED.add(PI_REPLY_OUTPUT_FILE));
+    const oldStage = await stageWorkspaceBackup(target, legacy.path, { password: PASSWORD });
+    expect(existsSync(join(target, ".backups", oldStage.id, "staged", "data", PI_REPLY_OUTPUT_FILE))).toBe(true);
+    commitPendingWorkspaceRestore(target, oldStage.id);
+    expect(applyPendingWorkspaceRestore(target)).toMatchObject({ restored: true });
+    expect(readFileSync(join(target, PI_REPLY_OUTPUT_FILE), "utf8")).toBe("destination-only diagnostics");
   });
 
   it("never lists a per-turn hook token directory in a backup manifest", async () => {

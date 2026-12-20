@@ -35,6 +35,8 @@ export function replyOutcome(status: unknown): ReplyStatus {
   return "invalid";
 }
 
+export const PI_REPLY_OUTPUT_FILE = "pi-reply-output.jsonl";
+
 export interface ReplyOutputLog {
   directory: string;
   redact(text: string): string;
@@ -52,7 +54,7 @@ export function replyOutputLog(log: ReplyOutputLog, turnId: string, job: ReplyJo
       stopReason: typeof stopReason === "string" && /^[a-zA-Z_-]{1,24}$/.test(stopReason) ? stopReason : undefined,
       excerpt: excerpt.length <= 480 ? log.redact(excerpt).slice(0, 480) : "", truncated: truncated === true || excerpt.length > 480,
     }) + "\n";
-    const fd = openSync(join(log.directory, "pi-reply-output.jsonl"),
+    const fd = openSync(join(log.directory, PI_REPLY_OUTPUT_FILE),
       constants.O_WRONLY | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     try {
       const stat = fstatSync(fd);
