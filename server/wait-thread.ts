@@ -29,7 +29,7 @@ export function threadWaitState(messages: readonly WireMessage[], messageId: str
   let waiting = false;
   for (const message of messages) {
     if (message.id === messageId && message.role === "user" && !message.peopleOnly && !message.peerAsk && !message.steered) request = message;
-    if (message.requestMessageId !== messageId) continue;
+    if (message.displayOnly || message.requestMessageId !== messageId) continue;
     waiting ||= requestNeedsInput(message);
     if (message.turnTerminal && message.role === "bot" && message.kind === "text") terminal = message;
     if (message.turnSucceeded !== undefined) outcome = message.turnSucceeded;

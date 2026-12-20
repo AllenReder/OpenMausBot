@@ -1,4 +1,5 @@
 // The files a turn parked while it ran (generated images, recorded voice notes), and what becomes of them when it settles.
+import { isAssistantText } from "../assistant-text.ts";
 import { isStoppedTurnName } from "../../shared/client-cancel.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { isReceipt } from "../../src/lib/receipts.ts";
@@ -63,7 +64,7 @@ export function landTurnFiles(
   const { threadId, turnId, from } = turn;
   if (!files.length) return;
   const path = store.activePath(threadId);
-  const reply = path.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
+  const reply = path.findLast((message) => isAssistantText(message) && message.turnId === turnId);
   if (reply) {
     store.patchMessage(threadId, reply.id, { attachments: [...(reply.attachments ?? []), ...files] });
     return;

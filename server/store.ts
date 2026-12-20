@@ -1,3 +1,4 @@
+import { isAssistantText } from "./assistant-text.ts";
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
@@ -1088,7 +1089,7 @@ export class Store {
   markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
     const t = this.thread(threadId);
     const path = isLinearPath(t) ? t.messages : branchPath(t.messages, t.activeLeafId);
-    const message = path.findLast((m) => m.role === "bot" && m.kind === "text" && m.turnId === turnId);
+    const message = path.findLast((m) => isAssistantText(m) && m.turnId === turnId);
     if (!message || message.turnTerminal) return message ?? null;
     return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
   }

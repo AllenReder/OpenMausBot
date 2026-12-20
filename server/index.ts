@@ -1,4 +1,5 @@
 // Import first: it reads a Cloud home's secrets off the launcher's pipe before any module can start a process.
+import { isAssistantText } from "./assistant-text.ts";
 import { BOOT_CLOUD_SECRETS } from "./cloud-secrets-boot.ts";
 import { startFailureText } from "./start-failure-text.ts";
 import { releaseGmailDrafts, reserveGmailDrafts } from "./gmail-draft-policy.ts"; import { createDraftGuard, createEmailDraftRoutes, draftIdsIn, showDraftAnswer } from "./email-draft-card.ts"; import { createDraftBlockRoutes } from "./draft-block.ts"; import { createDraftConnection } from "./host/email-draft-host.ts";
@@ -86,6 +87,7 @@ import { createPersonStop } from "./host/person-stop.ts"; import { createTurnOrd
 import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
+import { createChatUpdates } from "./host/chat-updates.ts";
 import { createReplyVoiceNotes, wantsReplyVoiceNote } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
@@ -2767,20 +2769,30 @@ const outsideLineage = createOutsideLineage({
 });
 const { eventTurn, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHere, confinedWhy, guestEngineRefusal } = outsideLineage; const botApiManager = new BotApiManager(), /** One person's server (own-home.ts: no members, at most one admin and by address), read live; a personal Cloud is its owner's. */ botApiAsOwnerAvailable = () => sharedWorkspaceFullAccessEnabled() || (!HOSTED_WORKSPACE && !CLOUD_TEAM && oneOwner({ managed: false, shared: sharedMembership(), admins: signInAllowList().admins })); /** Fenced unless its key acts as the owner now (bot-api-host.ts). */ function botApiThread(id: string): boolean { const owner = store.botByThread(id), task = owner && store.taskByThread(owner.id, id); return Boolean(owner && task?.botApi && !(task.botApiAsOwner && botApiManager.actsAsOwner(owner.id) && botApiAsOwnerAvailable())); }
 const { messagePage, messagePageBefore, messageWindow } = messagePages(store); const setupRecovery = createSetupRecovery(store); if (!hostedModels) restoreChatGptPlanSignIn({ cfg, rename: (ids) => store.renameInstances(ids), save: (patch) => saveConfig(patch), log: (line) => console.log(line) });
-function piReplyFor(bot: BotRecord, threadId: string, instance: { instanceId: string; driverKind: string }): SendTurnInput["piReply"] {
-  if (instance.driverKind !== "piAgent" || hostedModels || !cfg.smartVoice?.enabled || wantsReplyVoiceNote(bot, cfg) || !tts.voiceReady(cfg, bot.voice)) return;
+function piReplyFor(bot: BotRecord, threadId: string, generation: string, requestMessageId: string, instance: { instanceId: string; driverKind: string }): SendTurnInput["piReply"] {
+  if (instance.driverKind !== "piAgent" || hostedModels) return;
+  const voice = cfg.smartVoice?.enabled && !wantsReplyVoiceNote(bot, cfg) && tts.voiceReady(cfg, bot.voice);
+  const options = cfg.chatUpdates;
+  if (!voice && !options?.enabled) return;
   return {
-    register: replyVoiceNotes.register,
+    register: voice ? replyVoiceNotes.register : () => {},
+    updates: options?.enabled ? turnId => createChatUpdates({
+      store, threadId, turnId, requestMessageId, options,
+      current: () => cfg.chatUpdates?.enabled === true && directTurnGenerationByThread.get(threadId) === generation
+        && liveTurnByThread.get(threadId) === turnId && !stoppedTurns.has(threadId)
+        && !!store.taskByThread(bot.id, threadId)?.busy,
+      redact: text => redactSecretsInText(text, bot.id),
+    }) : undefined,
     policy: {
       check() {
         if (policyModelRefusal(instance)) throw new Error("Model unavailable");
         assertWithinBudget(cfg, DATA_DIR);
         usageCapGate.assertTurn(bot.id, false);
       },
-      book(model, usage, cost) {
+      book(model, usage, cost, job) {
         bookTurnUsage({ botId: bot.id, botName: bot.name, threadId, instanceId: instance.instanceId,
           driverKind: instance.driverKind, model, ...usage, costUsd: cost ?? null,
-          trigger: { kind: "helper", job: "smart-voice", botId: bot.id } }, true, threadId, {});
+          trigger: { kind: "helper", job, botId: bot.id } }, true, threadId, {});
       },
     },
   };
@@ -4568,13 +4580,13 @@ function guardedRequestSnapshot(botId: string, threadId: string, sendId: string)
   const owner = directRequestOwners.get(threadId);
   const busy = threadBusy(botId, threadId);
   const waiting = messages.some(requestNeedsInput) || directRootPending(threadId);
-  const latestTerminal = messages.findLast(message => message.role === "bot" && message.kind === "text" && message.turnTerminal);
+  const latestTerminal = messages.findLast(message => isAssistantText(message) && message.turnTerminal);
   const latestTurn = messages.findLast(message => message.turnId);
   const latestOutcome = messages.findLast(message => message.turnSucceeded !== undefined);
   // A restart keeps proven annotations, not an execution lease: unproven output or another live owner always requires the workspace.
   const untracked = messages[0].requestCancelled || (owner && (owner.messageId !== messageId || owner.stopped)) ||
     (busy && !owner) || messages.slice(1).some(message =>
-      (message.turnId || (message.role === "bot" && message.kind === "text")) && message.requestMessageId !== messageId) ||
+      !message.displayOnly && (message.turnId || isAssistantText(message)) && message.requestMessageId !== messageId) ||
     (!busy && !waiting && (messages[0].requestPending !== false || !latestTerminal?.turnSucceeded || latestTurn?.turnId !== latestTerminal.turnId ||
       latestOutcome?.turnSucceeded !== true || (owner && owner.turnId !== latestTerminal.turnId)));
   const snapshot = {
@@ -4601,7 +4613,7 @@ function settleTrackedRequest(threadId: string, incoming: ReadonlySet<string> = 
   const source = path.findLast(message => message.role === "user" && !message.peopleOnly);
   if (source?.id !== owner.messageId || source.requestCancelled || source.requestPending !== true) return;
   const messages = path.slice(path.indexOf(source) + 1);
-  const terminal = messages.findLast(message => message.turnTerminal && message.role === "bot" && message.kind === "text");
+  const terminal = messages.findLast(message => message.turnTerminal && isAssistantText(message));
   if (messages.some(requestNeedsInput) || terminal?.requestMessageId !== source.id || !terminal.turnSucceeded ||
       terminal.turnId !== owner.turnId || messages.findLast(message => message.turnId)?.turnId !== terminal.turnId ||
       messages.findLast(message => message.turnSucceeded !== undefined)?.turnSucceeded !== true) return;
@@ -4939,7 +4951,7 @@ function stoppedTurnText(threadId: string, turnId: string | undefined, cause?: s
   const stop = turnStops.read(threadId, turnId);
   const reason = cause ?? stop?.cause ?? stop?.error ?? `The turn did not complete (${stopReason?.trim() || "no reason given"})`;
   const said = turnId ? store.messagesFor(threadId).findLast(message =>
-    message.role === "bot" && message.kind === "text" && message.turnId === turnId)?.text : undefined;
+    isAssistantText(message) && message.turnId === turnId)?.text : undefined;
   return stoppedTurnOutcome({
     reason, activities: store.activePath(threadId), turnId,
     ...(said && said.trim() !== reason.trim() ? { said } : {}),
@@ -5033,7 +5045,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (event.turnId && store.botByThread(event.threadId)) {
       const bufferedReply = event.ok ? goalTurns.visibleReply(event.threadId, event.turnId) : undefined;
       const reply = bufferedReply !== undefined ? redactSecretsInText(bufferedReply, store.botByThread(event.threadId)?.id) : event.ok ? store.messagesFor(event.threadId).findLast(message =>
-        message.role === "bot" && message.kind === "text" && message.turnId === event.turnId)?.text : undefined;
+        isAssistantText(message) && message.turnId === event.turnId)?.text : undefined;
       const text = event.ok ? reply || event.stopReason || "The bot finished without a text reply"
         : stoppedTurnText(event.threadId, event.turnId, undefined, event.stopReason);
       const summary = handoffReply(text), stop = event.ok ? undefined : turnStops.read(event.threadId, event.turnId), handoffPath = stop?.handoffPath, failure = stop?.cause ?? stop?.error;
@@ -5127,7 +5139,7 @@ bus.subscribe((event: RuntimeEvent) => {
 
 function captureTurnFor(threadId: string, turnId: string): CaptureTurn | null {
   const path = store.activePath(threadId);
-  const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
+  const replyAt = path.findLastIndex((message) => isAssistantText(message) && message.turnId === turnId);
   if (replyAt < 0) return null;
   const asked = path.slice(0, replyAt).findLast((message) => message.role === "user" && message.kind === "text");
   if (!asked || asked.peerAsk) return null;
@@ -5240,12 +5252,12 @@ function roomCaptureAllowed(room: GroupRecord, bot: BotRecord | null | undefined
 
 function captureRoomTurnFor(threadId: string, botId: string, turnId: string): CaptureTurn | null {
   const path = store.activePath(threadId);
-  const replyAt = path.findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId && message.from?.botId === botId);
+  const replyAt = path.findLastIndex((message) => isAssistantText(message) && message.turnId === turnId && message.from?.botId === botId);
   if (replyAt < 0) return null;
-  const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => message.role === "bot" && message.kind === "text" && message.from?.botId === botId);
+  const lastSpoke = path.slice(0, replyAt).findLastIndex((message) => isAssistantText(message) && message.from?.botId === botId);
   const lines: RoomLine[] = [];
   for (const message of path.slice(lastSpoke + 1, replyAt)) {
-    if (message.kind !== "text" || !message.text?.trim()) continue;
+    if (message.displayOnly || message.kind !== "text" || !message.text?.trim()) continue;
     if (message.role === "user") {
       if (message.peerAsk || message.aside) continue;
       const text = extractTurnImages(message.text).text;
@@ -5273,7 +5285,7 @@ bus.subscribe((event: RuntimeEvent) => {
     if (room) {
       if (!roomMemoryCaptureEnabled(cfg) || isInternalTurn(event.threadId) || routines?.runForThread(event.threadId)
         || goalTurns.count(event.threadId)) return;
-      const reply = store.activePath(event.threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+      const reply = store.activePath(event.threadId).findLast((message) => isAssistantText(message) && message.turnId === event.turnId);
       const member = reply?.from ? store.bot(reply.from.botId) : undefined;
       if (!roomCaptureAllowed(room, member) || isUnattended(member.id, event.threadId)) return;
       const turn = captureRoomTurnFor(event.threadId, member.id, event.turnId);
@@ -5337,7 +5349,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type !== "turn.completed" || !event.turnId) return;
   try {
     const messages = store.activePath(event.threadId);
-    const reply = messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+    const reply = messages.findLast((message) => isAssistantText(message) && message.turnId === event.turnId);
     const room = store.groupByThread(event.threadId);
     const bot = room ? (reply?.from ? store.bot(reply.from.botId) : undefined) : store.botByThread(event.threadId);
     if (!bot) return;
@@ -5356,7 +5368,7 @@ bus.subscribe((event: RuntimeEvent) => {
   if (event.type !== "turn.completed" || !event.turnId) return;
   try {
     const messages = store.messagesFor(event.threadId);
-    const reply = messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === event.turnId);
+    const reply = messages.findLast((message) => isAssistantText(message) && message.turnId === event.turnId);
     const bot = store.botByThread(event.threadId) ?? (reply?.from ? store.bot(reply.from.botId) : undefined);
     if (!bot || bot.memoryEnabled === false) return;
     const tools = messages
@@ -6323,7 +6335,7 @@ bus.subscribe((event: RuntimeEvent) => {
 
   const pushMessage = (m: Omit<Message, "id" | "at">) => {
     const requestMessageId = bot ? ownedRequestMessageId(event.threadId, event.turnId) : undefined;
-    const routed = group && m.role === "bot" && m.kind === "text" ? routedRoomReplies.get(event.threadId) : undefined;
+    const routed = group && isAssistantText(m) ? routedRoomReplies.get(event.threadId) : undefined;
     const routedBy = routed && speaker && routed.botId === speaker.botId ? routed.routedBy : undefined;
     if (routedBy) routedRoomReplies.delete(event.threadId);
     const message = store.appendMessage(event.threadId, group && m.role === "bot" ? { ...m, from: speaker, ...(routedBy ? { routedBy } : {}) }
@@ -6633,7 +6645,7 @@ bus.subscribe((event: RuntimeEvent) => {
         const terminal = store.markTerminalAssistantMessage(event.threadId, completedTurnId);
         if (terminal) store.patchMessage(event.threadId, terminal.id, { turnSucceeded: event.ok });
         if (bot && event.ok) store.suggestTaskLink(bot.id, event.threadId, store.activePath(event.threadId)
-          .filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === completedTurnId)
+          .filter((message) => isAssistantText(message) && message.turnId === completedTurnId)
           .map((message) => message.text ?? "").join("\n"));
       }
       if (bot) void replyVoiceNotes.turnSettled({ bot, threadId: event.threadId, turnId: completedTurnId, stoppedByPerson: personStops.stopped(event.threadId, completedTurnId), internal, ...(event.ok ? {} : { ending: { stop: turnStops.read(event.threadId, completedTurnId), cause: turnStops.failureCause(event), interrupted: event.stopReason === "interrupted" } }) });
@@ -8281,7 +8293,7 @@ async function beginTurn(
       burgerDesk.remember(threadId, { generation: dispatchClaimId, ...(integrations.localComputer && !autoVmClaims.get(threadId)?.vps ? { computer: integrations.localComputer } : {}), toolScope, approvalFull: () => liveApprovalMode(bot, threadId, commsDepth > 0) === "full" }); const dispatch = await guardTurnDispatch(shareNote.after(savedSteps.dispatch.sendTurn(instance, personLine && !opts?.unattended && (!opts?.app?.context || opts.app.onlyTab) && !guestConfined ? { botId: bot.id, message: userMessage, turnText: text, placePicked: wants === "local" && placeSource !== "auto-pin" } : null, linkLimits.input(linkSays, instance, {
         threadId,
         botId: bot.id,
-        piReply: personLine && !automated && !opts?.unattended && !guestConfined && !commsDepth ? piReplyFor(bot, threadId, instance) : undefined,
+        piReply: personLine && !automated && !opts?.unattended && !guestConfined && !commsDepth ? piReplyFor(bot, threadId, dispatchClaimId, userMessage.id, instance) : undefined,
         startupRecovery,
         text: withTurnClock(clock, withRecalled(recalled, (posted?.text ?? "") + attachmentsForBox(withAttachmentContents(dispatchContext.turnText, opensNoFiles), cwd, { botId: bot.id, threadId }) + shareNote.text + devsReports.note(threadId, Boolean(integrations.agents)) + (CLOUD_HOME ? idleReclaimNote(DATA_DIR, threadId) : "") + settingNudges.note(threadId, { tools: Boolean(integrations.agents) && personLine && !opts?.unattended, owner: phones.turnOwner({ botId: bot.id, threadId, generation: dispatchClaimId }) !== null && !cloudGuestDriven(threadId), model: `${instanceId}/${model}` }))),
         ...(recalled ? { recalled } : {}),
@@ -9396,7 +9408,7 @@ const { quotaSwitch, harnessCardOutcome } = createQuotaSwitchHost({ signedOutNot
 
 function roomTurnBrief(threadId: string, bot: BotRecord, hop: number, latestUser: Message | undefined): string {
   const mention = hop > 0
-    ? [...store.activePath(threadId)].reverse().find((m) => m.role === "bot" && m.kind === "text" && Boolean(m.text) && m.from !== undefined && m.from.botId !== bot.id)
+    ? [...store.activePath(threadId)].reverse().find((m) => isAssistantText(m) && Boolean(m.text) && m.from !== undefined && m.from.botId !== bot.id)
     : undefined;
   if (mention?.from) return `Mentioned by ${mention.from.name} (hop ${hop}): ${mention.text ?? ""}`;
   return latestUser?.text ?? "";

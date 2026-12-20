@@ -452,6 +452,8 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
+  /** Host-only bot text for the visible branch. Excluded from agent history and turn outcomes. */
+  displayOnly?: true;
   subagent?: SubagentRecord;
   text?: string;
   digest?: TurnDigest;

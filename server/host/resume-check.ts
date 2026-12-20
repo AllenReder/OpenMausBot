@@ -1,3 +1,4 @@
+import { isAssistantText } from "../assistant-text.ts";
 import { createHash } from "node:crypto";
 import { contextWindowFor, lastContextReading } from "../context-budget.ts";
 import { DEFAULT_REBUILD_BYTES, replayToolCalls, selectReplay } from "../context-rebuild.ts";
@@ -98,6 +99,6 @@ export function createSessionHandoffs(store: Store) {
       store.patchTask(botId, threadId, { resumeCursors: next });
     },
     replies: (threadId, turnId) => store.activePath(threadId)
-      .filter((m) => m.role === "bot" && m.kind === "text" && !m.from && m.turnId === turnId).map((m) => m.id),
+      .filter((m) => isAssistantText(m) && !m.from && m.turnId === turnId).map((m) => m.id),
   });
 }

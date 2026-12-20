@@ -195,7 +195,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         throw new Error("local computer control requires the interactive approval broker");
       }
       const turnId = newId();
-      let endReply: (() => void) | undefined;
+      let replies: ReturnType<typeof openPiReply> | undefined;
+      let assistantStarted = false;
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
       let settled = false;
@@ -239,6 +240,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           ...(runUsage.cost === undefined ? {} : { cost: runUsage.cost }),
         };
         settled = true;
+        replies?.settle();
         if (agentEndTimer) {
           clearTimeout(agentEndTimer);
           agentEndTimer = null;
@@ -262,7 +264,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...outcome,
           });
           turn.piReply?.register(turnId);
-          endReply?.();
+          replies?.closeUnlessSpeaking();
         })();
         void completion.catch((error: Error) => {
           completion = null;
@@ -301,6 +303,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         if (!promptAccepted || settled || !proc.alive) return "refused";
         let ack: Promise<unknown>;
         try {
+          replies?.cancelUpdate();
           const id = `steer:${++steerSeq}`;
           ack = proc.request("steer", { type: "steer", id, message: text }, 20_000, id);
         } catch {
@@ -326,6 +329,10 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             const e = evt.assistantMessageEvent;
             if (!e) return;
             if (e.type === "text_delta" && typeof e.delta === "string") {
+              if (e.delta && !assistantStarted) {
+                assistantStarted = true;
+                replies?.cancelUpdate();
+              }
               assistantText += e.delta;
               emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta: e.delta });
             } else if (e.type === "thinking_delta" && typeof e.delta === "string") {
@@ -347,6 +354,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            assistantStarted = false;
             emit({
               ...base(threadId, turnId),
               type: "item.completed",
@@ -554,9 +562,15 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         next.roster = turn.systemRoster ?? "";
         try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-          endReply?.();
+          replies?.settle();
+          replies?.closeUnlessSpeaking();
           const helper = turn.piReply;
-          if (helper) endReply = openPiReply(next.privateDir, helper.policy, request => helper.register(turnId, request));
+          if (helper) {
+            const update = helper.updates?.(turnId);
+            replies = openPiReply(next.privateDir, helper.policy, request => helper.register(turnId, request), (kind, request) => {
+              if (!settled && !steerSeq && !assistantStarted) update?.(kind, request);
+            });
+          }
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
           void accepted.then(
             () => {

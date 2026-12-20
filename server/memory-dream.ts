@@ -38,6 +38,7 @@ export interface DreamSource {
     id?: string;
     role: string;
     kind: string;
+    displayOnly?: true;
     requestMessageId?: string;
     automation?: unknown;
     text?: string;
@@ -79,7 +80,7 @@ export function dreamConversations(source: DreamSource, botId: string, since: nu
     });
     for (let i = path.length - 1; i >= 0; i--) {
       const message = path[i]!;
-      if (message.kind !== "text" || !message.text?.trim()) continue;
+      if (message.displayOnly || message.kind !== "text" || !message.text?.trim()) continue;
       if (message.role === "bot" && message.requestMessageId && excludedRequests.has(message.requestMessageId)) continue;
       if (message.role !== "user" && message.role !== "bot") continue;
       const line: DreamLine = message.role === "user"

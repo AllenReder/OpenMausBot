@@ -39,44 +39,70 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
   let socket: Socket | undefined;
   let snapshot: unknown[] = [];
   let context: Context | undefined;
+  let ready: "acknowledge" | "progress" | undefined;
   let cacheKey: string | undefined;
   pi.on("before_provider_request", event => {
     if (!socket || socket.destroyed) return;
     const payload = event?.payload as { prompt_cache_key?: unknown } | undefined;
     cacheKey = typeof payload?.prompt_cache_key === "string" ? payload.prompt_cache_key : undefined;
+    if (ready) socket.write(JSON.stringify({ ready }) + "\n");
+    ready = undefined;
   });
+  let first = true;
+  let completedTool: string | undefined;
   pi.on("agent_start", () => {
+    ready = undefined;
+    first = true;
+    completedTool = undefined;
     socket = undefined;
     snapshot = [];
     context = undefined;
     if (!existsSync(path)) return;
     const channel = createConnection(path);
     socket = channel;
-    const controller = new AbortController();
-    let buffer = "";
-    channel.on("error", () => channel.destroy()).on("close", () => {
-      controller.abort();
-      if (socket === channel) { snapshot = []; context = undefined; socket = undefined; }
-    }).setEncoding("utf8").on("data", async (chunk) => {
-      buffer += chunk;
-      if (!buffer.endsWith("\n")) return;
+    let active: { id: number; controller: AbortController } | undefined;
+    const handle = async (line: string) => {
+      const { id, cancel, task, model, effort, timeoutMs } = JSON.parse(line);
+      if (cancel) {
+        if (active?.id === cancel) active?.controller.abort();
+        return;
+      }
+      const ctx = context, messages = snapshot, key = cacheKey;
+      if (!ctx || !messages.length || channel !== socket) return channel.write(JSON.stringify({ id }) + "\n");
+      const controller = new AbortController();
+      active = { id, controller };
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
       try {
-        const { task, model, effort, timeoutMs } = JSON.parse(buffer);
-        const ctx = context, messages = snapshot, key = cacheKey;
-        if (!ctx || !messages.length || channel !== socket) return channel.end("{}\n");
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
         const { convertToLlm } = await import(piSdk);
         const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm, key);
-        channel.end(JSON.stringify(result) + "\n");
-      } catch { channel.destroy(); }
+        channel.write(JSON.stringify({ id, ...result }) + "\n");
+      } catch { channel.write(JSON.stringify({ id }) + "\n"); }
+      finally { if (active?.id === id) active = undefined; }
+    };
+    let buffer = "";
+    channel.on("error", () => channel.destroy()).on("close", () => {
+      active?.controller.abort();
+      if (socket === channel) { snapshot = []; context = undefined; socket = undefined; }
+    }).setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) void handle(line).catch(() => channel.destroy());
     });
   });
   pi.on("context_with_system", (event, ctx) => {
     if (!socket || socket.destroyed || !Array.isArray(event?.messages)) return;
     try {
+      ready = undefined;
       cacheKey = undefined;
       snapshot = structuredClone(event.messages);
       context = ctx as Context;
+      const tool = event.messages.findLast(message => message.role === "toolResult");
+      if (first || (tool?.toolCallId && tool.toolCallId !== completedTool)) {
+        ready = first ? "acknowledge" : "progress";
+      }
+      completedTool = tool?.toolCallId;
+      first = false;
     } catch { snapshot = []; }
   });
 }

@@ -6,6 +6,7 @@
 // The caller's words are defused, so they cannot close their block or open a note. A link reads back only the tasks it
 // handed off, by ids made here that name nothing else. The name a caller gives itself is its own claim: it titles the
 // conversation and sits in the untrusted data, never in the note the bot trusts.
+import { isAssistantText } from "../assistant-text.ts";
 import { randomBytes } from "node:crypto";
 
 import { isStoppedTurnName } from "../../shared/client-cancel.ts";
@@ -94,7 +95,7 @@ export function createGrokHandoff(deps: GrokHandoffDeps): GrokMoveHost {
     const bot = store.bot(task.botId);
     if (!bot || !view) return null;
     const lines = store.activePath(task.threadId);
-    const result = lines.findLast((line) => line.role === "bot" && line.kind === "text" && line.text?.trim())?.text;
+    const result = lines.findLast((line) => isAssistantText(line) && line.text?.trim())?.text;
     const on = [...new Set([bot.name, ...view.nodes.map((node) => node.botName)])];
     const base = { title: task.title, on, ...(result ? { result } : {}) };
     if (view.state === "running") return { ...base, state: "working" };

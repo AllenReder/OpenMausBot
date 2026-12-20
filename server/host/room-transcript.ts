@@ -22,8 +22,8 @@ export interface RoomWindow {
   readable: string[];
 }
 
-export function isRoomContextMessage(m: Pick<Message, "kind" | "text" | "digest" | "roomRequest">): boolean {
-  return Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.roomRequest?.phase === "result");
+export function isRoomContextMessage(m: Pick<Message, "kind" | "displayOnly" | "text" | "digest" | "roomRequest">): boolean {
+  return !m.displayOnly && Boolean((m.kind === "text" && m.text) || (m.kind === "digest" && m.digest) || m.roomRequest?.phase === "result");
 }
 
 export interface RoomTranscriptDeps {

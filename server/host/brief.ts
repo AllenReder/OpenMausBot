@@ -1,3 +1,4 @@
+import { isAssistantText } from "../assistant-text.ts";
 import type { ServerText } from "../../shared/server-text.ts";
 // The main agent's brief: one server-built card a day in a fixed chat of the proactive bot's, edited in place, rendered
 // with no AI from what the checks found and what the watch run sorted. It exists only once it has something for the person, opens
@@ -161,7 +162,7 @@ const firstSentence = (text: string): string => {
 /** Security invariant: a run's answer is only the bot's own text in that turn, never a tool's output or the prompt. */
 export function turnReply(lines: readonly Message[], turnId: string | undefined): string {
   if (!turnId) return "";
-  return lines.filter((line) => line.role === "bot" && line.kind === "text" && line.turnId === turnId).map((line) => line.text ?? "").join("\n\n");
+  return lines.filter((line) => isAssistantText(line) && line.turnId === turnId).map((line) => line.text ?? "").join("\n\n");
 }
 
 export function createBrief(deps: BriefDeps) {

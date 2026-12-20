@@ -6,6 +6,7 @@
 // the cloud desktop runs commands), a routine run that tried a command ends with the app's own sentence, once per routine
 // and model, and switching a bot to such a model says once, in its chat, what that takes away. Each sentence shows only
 // where it is true; anything less certain shows nothing. Team Clouds and the desktop app are left as they were.
+import { isAssistantText } from "../assistant-text.ts";
 import { readRunReply } from "../automation-reports.ts";
 import { serverLine } from "../server-lines.ts";
 
@@ -48,7 +49,7 @@ export function triedCommand(tool: { name?: string; ok?: boolean; output?: strin
   return COMMAND_TOOL.test(lastPart(tool.name)) && (tool.output ?? "").includes(NOT_OFFERED);
 }
 
-type Line = { role?: string; kind?: string; at?: number; text?: string; tool?: { name?: string; ok?: boolean; output?: string } };
+type Line = { displayOnly?: true; role?: string; kind?: string; at?: number; text?: string; tool?: { name?: string; ok?: boolean; output?: string } };
 type Run = { routineId: string; threadId?: string; startedAt?: number; status?: string };
 type Selection = { instanceId: string; model?: string };
 
@@ -117,7 +118,7 @@ export function createNoTerminal<Bot>(deps: NoTerminalDeps<Bot>) {
       take(runId: string, language: string | undefined): string | null {
         const run = deps.run?.(runId), note = run ? noteFor(run, language) : null;
         if (!run?.threadId || !note) return null;
-        const reply = deps.lines(run.threadId).findLast((line) => line.role === "bot" && line.kind === "text" && (line.at ?? 0) >= (run.startedAt ?? 0));
+        const reply = deps.lines(run.threadId).findLast((line) => isAssistantText(line) && (line.at ?? 0) >= (run.startedAt ?? 0));
         if (run.status !== "failed" && readRunReply(reply?.text ?? "").quiet) return null;
         said.add(note.key);
         return note.text;

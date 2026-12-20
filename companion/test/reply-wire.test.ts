@@ -14,3 +14,15 @@ it("keeps the late voice patch and reconnect history on the same reply", () => {
   const body = JSON.stringify({ messages: [message] });
   expect(JSON.parse(history.write(body) + history.end())).toEqual({ messages: [message] });
 });
+
+it("retains ordinary display-only bubbles, ordering and parents in SSE and reconnect history", () => {
+  const ack = { ...reply, id: "ack", displayOnly: true, text: "Checking." };
+  const progress = { ...ack, id: "progress", parentId: ack.id, text: "Checked.", at: 101 };
+  const messages = [ack, progress, { ...reply, parentId: progress.id, turnTerminal: true, at: 102 }];
+  const events = messages.map((message, i) => "id: stream:" + i + "\ndata: " + JSON.stringify({ kind: "message", threadId: "thread", message }) + "\n\n").join("");
+  const sse = createSseScrubber();
+  expect(Array.from(events, char => sse(char)).join("")).toEqual(events);
+  const body = JSON.stringify({ messages, activeLeafId: "final" });
+  const json = createJsonScrubber();
+  expect(Array.from(body, char => json.write(char)).join("") + json.end()).toEqual(body);
+});

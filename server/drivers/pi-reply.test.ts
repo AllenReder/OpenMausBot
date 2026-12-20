@@ -30,3 +30,26 @@ it("drops unsupported adapters and rejects calls even with plausible text", asyn
   expect(streamSimple).not.toHaveBeenCalled();
   expect(await run("fixture/other")).toEqual({ model: "fixture/other", usage: undefined, text: undefined });
 });
+
+it("keeps cache routing isolated from provider session and continuation state", async () => {
+  const model = { provider: "fixture", id: "main", api: "openai-codex-responses" };
+  const options: Record<string, unknown>[] = [];
+  const ctx = { model, modelRegistry: {
+    find: (provider: string, id: string) => ({ ...model, provider, id }),
+    streamSimple: (_model: unknown, _context: unknown, opts: Record<string, unknown>) => {
+      options.push(opts);
+      return { result: async () => ({ stopReason: "stop", content: [] }) };
+    },
+  } };
+  for (const id of [undefined, "fixture/other", "different/main"]) {
+    await generateReply(ctx, [], "Task", id, "low", new AbortController().signal, m => m, "synthetic");
+  }
+  for (const opts of options) {
+    expect(opts).not.toHaveProperty("sessionId");
+    expect(opts.disableContinuation).toBe(true);
+  }
+  expect((options[0].onPayload as (value: object) => object)({ tool_choice: "none" }))
+    .toEqual({ prompt_cache_key: "synthetic", tool_choice: "none" });
+  expect(options[1]).not.toHaveProperty("onPayload");
+  expect(options[2]).not.toHaveProperty("onPayload");
+});

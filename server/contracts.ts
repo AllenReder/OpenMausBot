@@ -127,6 +127,7 @@ export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavail
 export interface SendTurnInput {
   piReply?: {
     policy: import("./drivers/pi-reply.ts").ReplyPolicy;
+    updates?(turnId: string): import("./drivers/pi-reply.ts").UpdateHandler;
     register(turnId: string, request?: import("./drivers/pi-reply.ts").ReplyRequest): void;
   };
   threadId: ThreadId;

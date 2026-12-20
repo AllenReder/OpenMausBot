@@ -1,5 +1,6 @@
 // "Voice note with every reply": the harness, not the model, speaks a settled reply in the bot's voice and attaches
 // it the way a send_voice_note clip lands, so every engine gets it.
+import { isAssistantText } from "../assistant-text.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { lastNonReceipt } from "../../src/lib/receipts.ts";
 import type { ReplyRequest } from "../drivers/pi-reply.ts";
@@ -96,7 +97,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const { threadId, turnId, bot } = turn;
     const options = cfg.smartVoice;
     if (!options?.enabled || turn.ending || !deps.voiceReady(cfg, bot.voice)) return;
-    const lines = () => deps.store.activePath(threadId).filter(m => m.turnId === turnId && m.role === "bot");
+    const lines = () => deps.store.activePath(threadId).filter(m => !m.displayOnly && m.turnId === turnId && m.role === "bot");
     const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
     if (!target?.text?.trim() || lines().some(audio)) return;
     const current = () => {
@@ -141,7 +142,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       if (request) await smartNote(turn, cfg, request).catch(() => undefined);
       return;
     }
-    const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === turn.turnId);
+    const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => isAssistantText(message) && message.turnId === turn.turnId);
     const said = lines();
     if (said.some(audio)) return;
     const reply = (said.findLast((message) => message.turnTerminal) ?? said.at(-1))?.text ?? "";
