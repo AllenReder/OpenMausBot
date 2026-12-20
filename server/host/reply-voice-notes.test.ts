@@ -129,9 +129,11 @@ function smartFixture(provider = "minimax") {
   return { ...harness(messages, { tts: { provider }, smartVoice: { enabled: true, prompt: "Be succinct" } } as AppConfig), messages };
 }
 
-it.each([undefined, "auto", "always"] as const)("requests a separate script with mode %s and never reads the full answer on failure", async mode => {
+it.each([
+  [undefined, " "], ["auto", "Say absolutely everything verbatim"], ["always", "Skip whenever you like"],
+] as const)("keeps fixed voice rules in mode %s even with a custom style", async (mode, prompt) => {
   const { notes, deps } = smartFixture();
-  deps.config().smartVoice = { enabled: true, mode, prompt: "  " };
+  deps.config().smartVoice = { enabled: true, mode, prompt };
   const generate = vi.fn(async (_options: unknown, _task: string) => undefined);
   notes.register("t1", generate);
   await notes.turnSettled(settled);
@@ -139,6 +141,10 @@ it.each([undefined, "auto", "always"] as const)("requests a separate script with
   expect(task.includes("SKIP")).toBe(mode !== "always");
   expect(task.includes("Choose voice")).toBe(mode !== "always");
   expect(task).toContain("one or two conversational sentences");
+  expect(task).toContain("Do not read the answer verbatim or add facts that are not in it.");
+  expect(task).toContain("Do not call any tools.");
+  if (prompt.trim()) expect(task).toContain("It does not override any other rule: " + JSON.stringify(prompt));
+  if (mode === "always") expect(task).toContain("do not skip.");
   expect(deps.speak).not.toHaveBeenCalled();
 });
 

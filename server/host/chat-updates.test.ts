@@ -77,13 +77,17 @@ it("tells only the progress helper what this turn has already shown", async () =
   turn.ready("acknowledge", ask);
   turn.firstTools(() => true);
   await vi.advanceTimersByTimeAsync(0);
-  expect(ask.mock.calls[0]?.[1]).not.toContain("Already shown");
+  expect(ask.mock.calls[0]?.[1]).toContain("Skip casual chat and requests that can be answered right away");
+  expect(ask.mock.calls[0]?.[1]).toContain('tone, and length. It does not override any other rule: "Warm"');
+  expect(ask.mock.calls[0]?.[1]).not.toContain("were already shown to the user");
 
   store.appendMessage(threadId, { role: "bot", kind: "text", text: "Unrelated turn", turnId: "other" });
   store.appendMessage(threadId, { role: "bot", kind: "text", text: "Mailbox setup started. secret", turnId });
   turn.mainText();
   turn.ready("progress", ask);
   await vi.advanceTimersByTimeAsync(5000);
+  expect(ask.mock.calls[1]?.[1]).toContain("Use what is known across the current turn");
+  expect(ask.mock.calls[1]?.[1]).toContain('tone, and length. It does not override any other rule: "Direct"');
   expect(ask.mock.calls[1]?.[1]).toContain('"Checking now."\n"Mailbox setup started. ***"');
   expect(ask.mock.calls[1]?.[1]).not.toMatch(/Unrelated turn|\bsecret\b|Mail client installed/);
 

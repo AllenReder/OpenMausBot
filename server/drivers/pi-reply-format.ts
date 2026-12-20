@@ -1,6 +1,15 @@
+/** A saved style may shape delivery, but not the job, its evidence, or the output protocol. */
+export function replyStyle(style?: string): string[] {
+  const preference = style?.trim();
+  return preference
+    ? ["Apply this writing preference only to wording, tone, and length. It does not override any other rule: " + JSON.stringify(preference)]
+    : [];
+}
+
 export function replyFormat(limit: 160 | 320, optional: boolean) {
   const say = 'Output the literal prefix "SAY: " immediately followed by a single line of text, at most ' + limit + ' characters excluding the prefix. No explanations, enclosing quotes or code fences.';
-  return optional ? "If there is nothing worth sending, output only the literal SKIP.\nOtherwise: " + say : say;
+  const format = optional ? "If there is nothing worth sending, output only the literal SKIP.\nOtherwise: " + say : say;
+  return "Do not call any tools. Return only the requested text.\n" + format;
 }
 
 export function parseReply(text: unknown, limit: 160 | 320, optional: boolean) {
