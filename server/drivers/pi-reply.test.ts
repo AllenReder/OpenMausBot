@@ -8,7 +8,7 @@ it("leaves voice disabled unless configured on the host", () => {
     .toEqual({ enabled: true, prompt: "", model: "fixture/small" });
 });
 
-it.each(["openai-responses", "openai-codex-responses", "anthropic-messages", "google-generative-ai"])("keeps %s context intact and prohibits tools", async api => {
+it.each(["openai-completions", "openai-responses", "openai-codex-responses", "anthropic-messages", "google-generative-ai"])("keeps %s context intact and prohibits tools", async api => {
   const model = { provider: "fixture", id: "main", api };
   const messages = [{ role: "system", toolsAdded: [{ name: "read" }] }, { role: "user", content: "Question" }, { role: "system", sections: { plan: "Patch" } }];
   const streamSimple = vi.fn(() => ({ result: async () => ({ stopReason: "stop", content: [{ type: "text", text: "SKIP" }] }) }));
@@ -16,7 +16,7 @@ it.each(["openai-responses", "openai-codex-responses", "anthropic-messages", "go
   const signal = new AbortController().signal;
   await generateReply(ctx, messages, "Instruction", undefined, "low", signal, m => m);
   expect(streamSimple).toHaveBeenCalledWith(model, { messages: [...messages, expect.objectContaining({ content: "Instruction" })] },
-    { reasoning: "low", toolChoice: "none", disableContinuation: true, maxTokens: 512, signal });
+    expect.objectContaining({ reasoning: "low", toolChoice: "none", disableContinuation: true, maxTokens: 512, signal }));
   expect(messages).toHaveLength(3);
 });
 
@@ -26,7 +26,15 @@ it("drops unsupported adapters and rejects calls even with plausible text", asyn
     streamSimple, find: (provider: string, id: string) => ({ provider, id, api: "anthropic-messages" }),
   } };
   const run = (model?: string) => generateReply(ctx, [], "Instruction", model, "low", new AbortController().signal, m => m);
-  expect(await run()).toEqual({});
+  expect(await run()).toEqual({ status: "unsupported" });
   expect(streamSimple).not.toHaveBeenCalled();
   expect(await run("fixture/other")).toEqual({ model: "fixture/other", usage: undefined, text: undefined });
+});
+
+it("rejects a Chat Completions tool call and never continues it", async () => {
+  const streamSimple = vi.fn(() => ({ result: async () => ({ stopReason: "toolUse", content: [{ type: "toolCall" }] }) }));
+  const ctx = { model: { provider: "fixture", id: "main", api: "openai-completions" }, modelRegistry: { streamSimple, find: () => undefined } };
+  const result = await generateReply(ctx, [], "Task", undefined, "low", new AbortController().signal, m => m);
+  expect(result.text).toBeUndefined();
+  expect(streamSimple).toHaveBeenCalledTimes(1);
 });

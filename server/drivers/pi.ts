@@ -556,7 +556,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
           endReply?.();
           const helper = turn.piReply;
-          if (helper) endReply = openPiReply(next.privateDir, helper.policy, request => helper.register(turnId, request));
+          if (helper) endReply = openPiReply(next.privateDir, turnId, helper.policy, request => helper.register(turnId, request));
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
           void accepted.then(
             () => {
