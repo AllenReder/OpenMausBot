@@ -22,7 +22,7 @@ export interface PiEvent {
   args?: unknown;
   result?: unknown;
   isError?: boolean;
-  message?: { role?: string; stopReason?: string; errorMessage?: string; usage?: PiUsage };
+  message?: { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; usage?: PiUsage };
   usage?: PiUsage;
   isTerminal?: boolean;
   willRetry?: boolean;

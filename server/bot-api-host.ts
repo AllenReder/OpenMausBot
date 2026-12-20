@@ -7,6 +7,7 @@
 // its saved allowances, as the owner's work, and is not outside; the never-list, the safety floor and the level's own
 // holds still apply. That holds only while the key still acts as the owner and the server still allows it: otherwise the
 // thread is fenced like any other API thread, and the key can't go on in it.
+import { isAssistantText } from "./assistant-text.ts";
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { createPlatformHost } from "./platform/host.ts";
@@ -140,7 +141,7 @@ function pendingCard(lines: readonly Message[]): boolean {
 }
 
 function replyText(lines: readonly Message[]): string {
-  return redactSecretsInText(lines.filter((line) => line.role === "bot" && line.kind === "text" && typeof line.text === "string" && line.text.trim())
+  return redactSecretsInText(lines.filter((line) => isAssistantText(line) && typeof line.text === "string" && line.text.trim())
     .map((line) => line.text!.trim()).join("\n\n"));
 }
 

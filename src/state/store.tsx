@@ -117,7 +117,7 @@ export type SecretRequestCardData = Omit<import("../../shared/wire").SecretReque
 
 export type ComputerControlState = { held: boolean; helpReason: string | null; help?: import("../../shared/wire").ComputerHelpRef | null };
 
-export interface Message extends Pick<import("../../shared/wire").WireMessage, "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
+export interface Message extends Pick<import("../../shared/wire").WireMessage, "displayOnly" | "peopleOnly" | "steered" | "steerUnconfirmed" | "widget" | "app" | "automated" | "waitId" | "fromApp" | "pointed" | "routedBy" | "quickModel" | "automation" | "publishedPage" | "template" | "media" | "sender" | "setupSuggestion" | "settingsCard" | "emailDraft" | "draftBlock" | "helperIntro" | "helperFollowup" | "setupOffer" | "savedSteps" | "setupChoices" | "setupChoicesPending" | "setupChoicesUpdating" | "setupRequest" | "relay" | "inbox" | "reach" | "handoffRefused" | "sentDirectly" | "doneWhen" | "checkBack" | "checkRound" | "checkChanges" | "handoff" | "bugReport" | "engineCompaction" | "itemId" | "stoppedBy" | "askedBy" | "spawn" | "subagent"> {
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
@@ -3004,7 +3004,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               queueId: frame.message.queueId,
             });
           }
-          if (frame.message?.role === "bot" && frame.message?.kind === "text") {
+          if (frame.message?.role === "bot" && frame.message?.kind === "text" && !frame.message.displayOnly) {
             const owner = speechOwner(stateRef.current, frame.threadId, stateRef.current.config?.tts?.playbackRate);
             spokenReplyStream.completeBotText(frame.threadId, frame.message.turnId, frame.message.text ?? "", owner, frame.message.id);
           }

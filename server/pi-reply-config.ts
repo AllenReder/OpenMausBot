@@ -9,10 +9,17 @@ const replyOptionsSchema = z.object({
   timeoutMs: z.number().int().min(500).max(30000).optional(),
 });
 const smartVoiceSchema = replyOptionsSchema.extend({ mode: z.enum(["auto", "always"]).optional() });
+const chatUpdatesSchema = replyOptionsSchema.omit({ prompt: true }).extend({
+  acknowledgementPrompt: replyOptionsSchema.shape.prompt,
+  progressPrompt: replyOptionsSchema.shape.prompt,
+  intervalMs: z.number().int().min(5000).max(600000).optional(),
+});
 export const replyPatch = {
+  chatUpdates: chatUpdatesSchema.partial().extend({ model: replyOptionsSchema.shape.model.or(z.literal("")) }).strict().optional(),
   smartVoice: smartVoiceSchema.partial().extend({ model: replyOptionsSchema.shape.model.or(z.literal("")) }).strict().optional(),
 };
 export const replyStored = {
+  chatUpdates: chatUpdatesSchema.optional(),
   smartVoice: smartVoiceSchema.optional(),
 };
 const replySchema = z.object(replyStored);

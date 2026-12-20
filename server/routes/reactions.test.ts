@@ -54,6 +54,12 @@ describe("POST /api/threads/:threadId/messages/:messageId/reactions", () => {
     expect(calls).toEqual([{ auth: expect.objectContaining({ kind: "loopback" }), threadId: "t1", messageId: "m1", emoji: "👍", reactor: { by: "p_alice", name: "alice@example.test" }, on: true }]);
   });
 
+  it("returns only the visible text when reacting to an old acknowledgement", async () => {
+    const { send } = await fixture({ react: async () => ({ message: { ...MESSAGE, displayOnly: true, piOpening: "Replay only" }, delivery: "none" }) });
+    const sent = await send({ emoji: "👍" });
+    expect(sent.body).toEqual({ message: { ...MESSAGE, displayOnly: true }, delivery: "none" });
+  });
+
   it("takes a reaction however a client or channel spells it", async () => {
     const { calls, send } = await fixture();
     for (const emoji of ["👍🏽", "+1", ":heart:", "❤"]) expect((await send({ emoji })).status, emoji).toBe(200);

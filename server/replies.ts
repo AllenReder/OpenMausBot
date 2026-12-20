@@ -195,7 +195,7 @@ export function transcriptText(stored: Message, messagesById: ReadonlyMap<string
   if (appCard(message)) return appCardRecords(message, message.text);
   if (!message.text || !message.replyToId) return message.text;
   const quoted = messagesById.get(message.replyToId);
-  const target = quoted ? { ...quoted, text: contextText(quoted) } : undefined;
+  const target = quoted ? { ...quoted, text: quoted.displayOnly ? quoted.text : contextText(quoted) } : undefined;
   if (!target?.text) return message.text;
   const excerpt = replyExcerpt(target.text, 220);
   if (appCard(target)) return message.reaction ? `[reacted ${message.reaction} to a card shown in this chat]\n${appCardRecords(target, excerpt)}` : `[answering a card shown in this chat]\n${appCardRecords(target, excerpt)}\n${message.text}`;

@@ -2,7 +2,8 @@
 // (`pi --mode rpc`), not ACP. pi is BYOK and reads auth.json from its agent folder itself, so this driver
 // holds no key; resumeCursor is pi's `sessionFile` (launched with --session). A conversation's process is kept between
 // its turns (pi-warm.ts) and can be started before its first message (prestart).
-import { openPiReply } from "./pi-reply.ts";
+import { firstToolBatch } from "./pi-first-tools.ts";
+import { openPiReply, type ChatUpdateTurn } from "./pi-reply.ts";
 import { readFileSync } from "node:fs";
 
 import { openStartupModelCatalog, startupRefreshNow, unconfirmedModelCatalog, writeStartupModelCache } from "../startup-model-catalog.ts";
@@ -195,7 +196,17 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         throw new Error("local computer control requires the interactive approval broker");
       }
       const turnId = newId();
-      let endReply: (() => void) | undefined;
+      let replies: ReturnType<typeof openPiReply> | undefined;
+      let assistantStarted = false;
+      let updates: ChatUpdateTurn | undefined;
+      let firstAssistant = true;
+      let firstBatch: ReturnType<typeof firstToolBatch>;
+      const cancelPending = () => {
+        firstBatch = undefined;
+        updates?.cancelPending();
+        replies?.cancelUpdate();
+      };
+      const streamText = (delta: string) => emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta });
       const pending = new Map<string, (decision: { behavior: "allow" | "deny" | "answer"; message?: string }) => void>();
       const askTimers = new Set<ReturnType<typeof setTimeout>>();
       let settled = false;
@@ -224,6 +235,16 @@ export const PiDriver: ProviderDriver<PiConfig> = {
       let steerSeq = 0, promptAccepted = false, promptAnswered = false, stopRequested = false, cleanEnd = false, relaunched = false;
       const send = (obj: Record<string, unknown>) => proc.send(obj);
 
+      const appendText = (delta: string) => {
+        if (delta.trim() && !assistantStarted) {
+          assistantStarted = true;
+          firstBatch = undefined;
+          replies?.cancelUpdate("main-started");
+        }
+        if (delta.trim()) updates?.mainText();
+        assistantText += delta;
+        streamText(delta);
+      };
       const flushAssistantText = () => {
         const text = assistantText;
         assistantText = "";
@@ -239,6 +260,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           ...(runUsage.cost === undefined ? {} : { cost: runUsage.cost }),
         };
         settled = true;
+        updates?.end();
+        replies?.settle();
         if (agentEndTimer) {
           clearTimeout(agentEndTimer);
           agentEndTimer = null;
@@ -262,7 +285,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             ...outcome,
           });
           turn.piReply?.register(turnId);
-          endReply?.();
+          replies?.closeUnlessSpeaking();
         })();
         void completion.catch((error: Error) => {
           completion = null;
@@ -301,6 +324,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         if (!promptAccepted || settled || !proc.alive) return "refused";
         let ack: Promise<unknown>;
         try {
+          updates?.end();
+          replies?.cancelUpdate();
           const id = `steer:${++steerSeq}`;
           ack = proc.request("steer", { type: "steer", id, message: text }, 20_000, id);
         } catch {
@@ -326,15 +351,16 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             const e = evt.assistantMessageEvent;
             if (!e) return;
             if (e.type === "text_delta" && typeof e.delta === "string") {
-              assistantText += e.delta;
-              emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "assistant_text", delta: e.delta });
+              appendText(e.delta);
             } else if (e.type === "thinking_delta" && typeof e.delta === "string") {
               emit({ ...base(threadId, turnId), type: "content.delta", streamKind: "reasoning_text", delta: e.delta });
             }
             return;
           }
           case "tool_execution_start": {
+            if (!firstBatch?.start(evt.toolCallId)) cancelPending();
             flushAssistantText();
+            firstAssistant = false;
             emit({
               ...base(threadId, turnId),
               type: "item.started",
@@ -347,6 +373,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             return;
           }
           case "tool_execution_end": {
+            if (firstBatch && !firstBatch.end(evt.toolCallId)) cancelPending();
+            assistantStarted = false;
             emit({
               ...base(threadId, turnId),
               type: "item.completed",
@@ -431,6 +459,15 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "message_end": {
             if (evt.message?.role !== "assistant") return;
+            if (firstAssistant) {
+              firstAssistant = false;
+              const content = evt.message.content;
+              const finalText = Array.isArray(content) ? content.filter(part => part?.type === "text" && typeof part.text === "string").map(part => part.text).join("") : "";
+              if (finalText.startsWith(assistantText) && finalText.length > assistantText.length) appendText(finalText.slice(assistantText.length));
+              firstBatch = updates && !assistantStarted ? firstToolBatch(evt.message) : undefined;
+              if (firstBatch) updates?.firstTools(firstBatch.running);
+              else cancelPending();
+            } else if (firstBatch) cancelPending();
             runUsage.add(evt.message.usage);
             const call = piMessageUsage(evt.message.usage);
             if (!call) return;
@@ -452,6 +489,8 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             if (settled || !promptAnswered) return;
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
+            if (firstAssistant || firstBatch) cancelPending();
+            firstAssistant = false;
             const sr = evt.message?.stopReason;
             runUsage.endTurn(evt.usage ?? evt.message?.usage);
             // toolUse: pi ran a tool and auto-continues; the next turn_end carries the outcome.
@@ -466,6 +505,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           }
           case "turn_start":
           case "agent_start": {
+            if (firstBatch) cancelPending();
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
             return;
@@ -475,7 +515,12 @@ export const PiDriver: ProviderDriver<PiConfig> = {
             // fork sets isTerminal: false while maintenance or async delivery is scheduled.
             if (agentEndTimer) clearTimeout(agentEndTimer);
             agentEndTimer = null;
-            if (evt.isTerminal === false || evt.willRetry === true || !promptAnswered) return;
+            if (!promptAnswered) return;
+            if (evt.isTerminal === false || evt.willRetry === true) {
+              firstAssistant = false;
+              cancelPending();
+              return;
+            }
             cleanEnd = true;
             finishRun();
             return;
@@ -554,9 +599,16 @@ export const PiDriver: ProviderDriver<PiConfig> = {
         next.roster = turn.systemRoster ?? "";
         try {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
-          endReply?.();
+          replies?.settle();
+          replies?.closeUnlessSpeaking();
           const helper = turn.piReply;
-          if (helper) endReply = openPiReply(next.privateDir, turnId, helper.policy, request => helper.register(turnId, request));
+          if (helper) {
+            updates?.end();
+            updates = helper.updates?.(turnId);
+            replies = openPiReply(next.privateDir, turnId, helper.policy, request => helper.register(turnId, request), (kind, request) => {
+              if (!settled && !steerSeq && !assistantStarted && (kind !== "acknowledge" || firstAssistant)) updates?.ready(kind, request);
+            });
+          }
           const accepted = next.request("prompt", { type: "prompt", message, ...(images.length ? { images } : {}) }, 120_000).then(() => { promptAccepted = true; });
           void accepted.then(
             () => {

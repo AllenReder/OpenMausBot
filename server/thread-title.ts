@@ -89,7 +89,7 @@ export function titleConversationExcerpt(messages: readonly Message[]): string {
   function* newestFirst(): Generator<ExcerptCandidate> {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index]!;
-      if (message.kind !== "text" || !message.text || message.aside || message.queued) continue;
+      if (message.displayOnly || message.kind !== "text" || !message.text || message.aside || message.queued) continue;
       yield { label: message.role === "user" ? "User" : "Bot", text: message.text };
     }
   }

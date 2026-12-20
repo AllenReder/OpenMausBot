@@ -52,10 +52,12 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
   let socket: Socket | undefined;
   let snapshot: unknown[] = [];
   let context: Context | undefined;
-  let step = 0;
+  let ready: "acknowledge" | "progress" | undefined;
+  let step = 0, finishedStep = 0;
   pi.on("message_end", event => {
     const message = event?.message as { role?: string; usage?: PiUsage } | undefined;
     if (!socket || socket.destroyed || !step || message?.role !== "assistant") return;
+    finishedStep = step;
     const usage = message.usage;
     socket.write(JSON.stringify({ mainStep: step, usage: { input: usage?.input, output: usage?.output,
       cacheRead: usage?.cacheRead, cacheWrite: usage?.cacheWrite } }) + "\n");
@@ -65,9 +67,17 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
     if (!socket || socket.destroyed) return;
     step++;
     main = event?.payload as Record<string, unknown> | undefined;
+    if (ready) socket.write(JSON.stringify({ ready, step }) + "\n");
+    ready = undefined;
   });
+  let first = true;
+  let completedTool: string | undefined;
   pi.on("agent_start", () => {
+    ready = undefined;
+    first = true;
+    completedTool = undefined;
     step = 0;
+    finishedStep = 0;
     socket = undefined;
     main = undefined;
     snapshot = [];
@@ -75,31 +85,49 @@ export function installPiReplies(pi: { on(name: string, handler: (event?: Record
     if (!existsSync(path)) return;
     const channel = createConnection(path);
     socket = channel;
-    const controller = new AbortController();
-    let buffer = "";
-    channel.on("error", () => channel.destroy()).on("close", () => {
-      controller.abort();
-      if (socket === channel) { snapshot = []; main = undefined; context = undefined; socket = undefined; }
-    }).setEncoding("utf8").on("data", async (chunk) => {
-      buffer += chunk;
-      if (!buffer.endsWith("\n")) return;
+    let active: { id: number; controller: AbortController } | undefined;
+    const handle = async (line: string) => {
+      const { id, cancel, expectedStep, task, model, effort, timeoutMs, diagnostics } = JSON.parse(line);
+      if (cancel) {
+        if (active?.id === cancel) active?.controller.abort();
+        return;
+      }
+      const ctx = context, messages = snapshot, payload = main, sourceStep = step;
+      if (!ctx || !messages.length || !payload || channel !== socket || (expectedStep !== undefined && (expectedStep !== step || expectedStep === finishedStep))) return channel.write(JSON.stringify({ id, status: "stale" }) + "\n");
+      const controller = new AbortController();
+      active = { id, controller };
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
       try {
-        const { task, model, effort, timeoutMs, diagnostics } = JSON.parse(buffer);
-        const ctx = context, messages = snapshot, payload = main, sourceStep = step;
-        if (!ctx || !messages.length || channel !== socket) return channel.end("{}\n");
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
         const { convertToLlm } = await import(piSdk);
         const result = await generateReply(ctx, messages, task, model, effort, signal, convertToLlm, payload, diagnostics);
-        channel.end(JSON.stringify({ ...result, step: sourceStep }) + "\n");
-      } catch { channel.destroy(); }
+        channel.write(JSON.stringify({ id, ...result, step: sourceStep }) + "\n");
+      } catch { channel.write(JSON.stringify({ id }) + "\n"); }
+      finally { if (active?.id === id) active = undefined; }
+    };
+    let buffer = "";
+    channel.on("error", () => channel.destroy()).on("close", () => {
+      active?.controller.abort();
+      if (socket === channel) { snapshot = []; main = undefined; context = undefined; socket = undefined; }
+    }).setEncoding("utf8").on("data", (chunk) => {
+      buffer += chunk;
+      const lines = buffer.split("\n");
+      buffer = lines.pop()!;
+      for (const line of lines) void handle(line).catch(() => channel.destroy());
     });
   });
   pi.on("context_with_system", (event, ctx) => {
     if (!socket || socket.destroyed || !Array.isArray(event?.messages)) return;
     try {
+      ready = undefined;
       main = undefined;
       snapshot = structuredClone(event.messages);
       context = ctx as Context;
+      const tool = event.messages.findLast(message => message.role === "toolResult");
+      if (first || (tool?.toolCallId && tool.toolCallId !== completedTool)) {
+        ready = first ? "acknowledge" : "progress";
+      }
+      completedTool = tool?.toolCallId;
+      first = false;
     } catch { snapshot = []; }
   });
 }

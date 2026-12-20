@@ -223,8 +223,8 @@ function legacyOpen(items: readonly LiveReplyItem[], turnId: string | undefined)
 
 /** A message frame: the reply saved from the item that streamed under its `itemId` (or, from an older server, the
  * first finished item of its turn) is now that message. */
-export function noteLiveReplyMessage(threadId: string, message: (Pick<Message, "id" | "role" | "kind" | "turnId"> & { itemId?: string }) | undefined): void {
-  if (!message || message.role !== "bot" || message.kind !== "text") return;
+export function noteLiveReplyMessage(threadId: string, message: (Pick<Message, "id" | "role" | "kind" | "turnId" | "displayOnly"> & { itemId?: string }) | undefined): void {
+  if (!message || message.displayOnly || message.role !== "bot" || message.kind !== "text") return;
   const current = threads.get(threadId);
   if (!current || current.items.some((item) => item.savedAs === message.id)) return;
   const index = message.itemId

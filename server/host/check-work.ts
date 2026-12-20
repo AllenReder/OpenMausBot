@@ -3,6 +3,7 @@
 // so its limits hold whatever the models say: at most CHECK_WORK_ROUNDS checks, CHECK_WORK_MAX_MS in all; any failure
 // delivers the answer as it is, marked not checked; and a limit, a Stop, a new turn or the setting turned off ends
 // the running check or fix turn too, with the closing line written only once that turn has ended.
+import { isAssistantText } from "../assistant-text.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { basename } from "node:path";
 
@@ -34,7 +35,7 @@ export function readVerdict(reply: string): Verdict {
 export const CHECK_WORK_MIN_CHARS = 400;
 
 export interface CheckWorkBot { id: string; name: string; checkWork?: CheckWork | null }
-type Line = Pick<Message, "id" | "role" | "kind" | "text" | "turnId" | "from" | "roomRequest" | "threadPost" | "via" | "attachments" | "peerAsk" | "automated">;
+type Line = Pick<Message, "displayOnly" | "id" | "role" | "kind" | "text" | "turnId" | "from" | "roomRequest" | "threadPost" | "via" | "attachments" | "peerAsk" | "automated">;
 type File = { path: string; name: string };
 type Place = { botId: string; threadId: string };
 
@@ -251,7 +252,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
   function checked(flow: Flow, outcome: HostTurnResult, place: Place): void {
     const label = flow.label ?? "";
     if (!outcome.ok) return notChecked(flow, deps.line(flow.threadId, "server.checkWork.checkerFailed", { checker: label, reason: (outcome.failure?.text || outcome.text).split("\n", 1)[0]!.slice(0, 240) }));
-    const written = deps.messages(place.threadId).filter((message) => message.role === "bot" && message.kind === "text" && !message.from && message.text?.trim())
+    const written = deps.messages(place.threadId).filter((message) => isAssistantText(message) && !message.from && message.text?.trim())
       .map((message) => message.text!.trim());
     const last = written.at(-1) ?? outcome.text.trim();
     let verdict = readVerdict(last), report = last;
@@ -276,7 +277,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
       const lines = deps.messages(flow.threadId);
       const after = mark === undefined ? lines : lines.slice(lines.findIndex((message) => message.id === mark) + 1);
       const own = after.filter((message) => message.role === "bot" && !message.from);
-      const text = own.filter((message) => message.kind === "text").map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
+      const text = own.filter(isAssistantText).map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
       const split = splitChangeList(text);
       if (!fixed.ok || !split.answer) return notChecked(flow, fixed.ok && text ? deps.line(flow.threadId, "server.checkWork.fixNoAnswer")
         : deps.line(flow.threadId, "server.checkWork.fixFailed", { reason: (fixed.failure?.text || fixed.text || "").split("\n", 1)[0]!.slice(0, 240) }));
@@ -338,7 +339,7 @@ export function createCheckWork(deps: CheckWorkDeps) {
       const request = (first < 0 ? messages : messages.slice(0, first)).findLast((message) => message.role === "user" && message.kind === "text");
       if (!request || !personLine(request)) return false;
       const own = messages.filter((message) => message.turnId === turnId && message.role === "bot" && !message.from);
-      const answer = own.filter((message) => message.kind === "text").map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
+      const answer = own.filter(isAssistantText).map((message) => message.text?.trim() ?? "").filter(Boolean).join("\n\n");
       const answerFiles = filesOf(own);
       const lastLine = answer.split("\n").map((line) => line.trim()).filter(Boolean).at(-1) ?? "";
       if (!answer || lastLine.endsWith("?") || (!answerFiles.length && answer.length < CHECK_WORK_MIN_CHARS)) return false;

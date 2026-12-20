@@ -72,7 +72,7 @@ export function callKey(event: KeyboardEvent): "hang-up" | "stop-reading" | null
 
 /** The messages a call has not seen that came after one it has: older history loaded above the chat while the call runs
  * is never read aloud. */
-export function newSince<T extends { id: string }>(messages: readonly T[], seen: ReadonlySet<string>): T[] {
+export function newSince<T extends { id: string; displayOnly?: boolean }>(messages: readonly T[], seen: ReadonlySet<string>): T[] {
   const first = messages.findIndex((message) => seen.has(message.id));
-  return messages.filter((message, index) => index > first && !seen.has(message.id));
+  return messages.filter((message, index) => index > first && !message.displayOnly && !seen.has(message.id));
 }

@@ -5,6 +5,7 @@
 // when that bot could decide it itself) shows a card that says who decides and what was picked, and blocks nothing; left
 // unanswered below Full access, that card asks the person. A card whose work ended, or that a newer question
 // replaced, closes, so nothing stale waits on the person.
+import { isAssistantText } from "../assistant-text.ts";
 import { formatQuestionAnswers, isPersistentQuestionCard, shouldSettleRequestCard } from "../../shared/ask-question.ts";
 import { liveCardKind } from "../../shared/live-approval.ts";
 import { allowsTool, type ToolIdentity } from "../../shared/tool-scope.ts";
@@ -194,7 +195,7 @@ export function createAskCards(deps: AskCardsDeps) {
     }
     if (store.messagesFor(node.threadId).some((message) => message.card?.requestId === requestId)) return false;
     const since = node.startedAt ?? node.createdAt;
-    const reply = askersLines(node).findLast((message) => message.role === "bot" && message.kind === "text" && message.at >= since);
+    const reply = askersLines(node).findLast((message) => isAssistantText(message) && message.at >= since);
     const asking = reply && needsInputQuestion(reply.text ?? "") !== undefined ? reply : undefined;
     const parent = node.parentId && !node.groupId ? deps.node(node.parentId) : undefined;
     const localQuestion = asking && parent && deps.keptPrivate(node.threadId, parent.threadId) ? needsInputQuestion(asking.text!) : undefined;
@@ -393,7 +394,7 @@ export function createAskCards(deps: AskCardsDeps) {
    * answers in words, as their next message there. */
   function ownQuestion(botId: string, threadId: string, turnId: string): void {
     if (deps.runningIn(threadId).some((node) => node.parentId && !node.groupId && node.botId === botId)) return;
-    const reply = store.activePath(threadId).findLast((message) => message.role === "bot" && message.kind === "text" && message.turnId === turnId);
+    const reply = store.activePath(threadId).findLast((message) => isAssistantText(message) && message.turnId === turnId);
     const question = reply ? needsInputQuestion(reply.text ?? "") : undefined;
     if (!reply || question === undefined) return;
     questionCard({ id: `${botId}-${turnId}`, threadId, botId, executions: 1, createdAt: reply.at, startedAt: reply.at } as HandoffView, question);

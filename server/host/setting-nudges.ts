@@ -2,6 +2,7 @@
 // in one plain line and offers the switch. Only a current cause counts: failures since the bot last answered here, on
 // the model this turn runs. Said once per conversation (once a reply follows the note); the file keeps that across
 // restarts. A signed-out AI or a spend limit refuses the turn itself, so the failed row offers those fixes instead.
+import { isAssistantText } from "../assistant-text.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -50,7 +51,7 @@ export function createSettingNudges(deps: { dataDir: string; store: Pick<Store, 
     if (ids.length > MAX_THREADS) for (const old of ids.slice(0, ids.length - MAX_THREADS)) delete threads[old];
     writeFileAtomic(file, JSON.stringify(threads));
   };
-  const answered = (message: Message) => message.role === "bot" && message.kind === "text";
+  const answered = (message: Message) => isAssistantText(message);
   const indexOf = (messages: readonly Message[], id: string | undefined) => (id ? messages.findIndex((message) => message.id === id) : -1);
 
   return {

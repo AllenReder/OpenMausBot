@@ -164,6 +164,7 @@ export interface ReachableThread {
 }
 
 interface ThreadLine {
+  displayOnly?: true;
   id?: string;
   role: string;
   kind: string;
@@ -206,7 +207,7 @@ export function reachThreads(input: {
     const thread = others.find((candidate) => candidate.threadId === input.threadId);
     if (!thread) return { error: "not-found" as const };
     const notes = notesOf(thread.threadId);
-    const lines = input.messages(thread.threadId).filter((line) => (line.role === "user" || line.role === "bot") && line.kind === "text" && line.text?.trim());
+    const lines = input.messages(thread.threadId).filter((line) => !line.displayOnly && (line.role === "user" || line.role === "bot") && line.kind === "text" && line.text?.trim());
     const end = input.before ? lines.findIndex((line) => line.id === input.before) : lines.length;
     const limit = Math.min(Math.max(1, input.limit ?? THREAD_READ_LIMIT), THREAD_LIST_MAX);
     const first = (end === -1 ? 0 : end) - 1;

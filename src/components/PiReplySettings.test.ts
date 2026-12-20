@@ -13,6 +13,21 @@ vi.mock("@/state/store-select", () => ({
   useStoreDispatch: () => host.dispatch,
 }));
 
+it("keeps the prompts distinct and exposes the configured interval", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    host.config = { chatUpdates: { enabled: true, acknowledgementPrompt: "Hello", progressPrompt: "Progress", intervalMs: 45000 } } as ConfigStatus;
+    await act(async () => root.render(createElement(PiReplySettings, { section: "chatUpdates" })));
+    expect(Array.from(container.querySelectorAll("textarea"), field => field.value)).toEqual(["Hello", "Progress"]);
+    expect(Array.from(container.querySelectorAll<HTMLInputElement>('input[type="number"]'), field => field.value)).toEqual(["45000", "6000"]);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it("preserves a draft across configuration frames and saves only the edited field", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");

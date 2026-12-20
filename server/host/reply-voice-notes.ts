@@ -2,6 +2,7 @@
 // it the way a send_voice_note clip lands, so every engine gets it.
 import { isDeepStrictEqual } from "node:util";
 import { voiceProvider } from "../tts/index.ts";
+import { isAssistantText } from "../assistant-text.ts";
 import { failedTurnCause } from "../../shared/failed-turn.ts";
 import { lastNonReceipt } from "../../src/lib/receipts.ts";
 import { replyFormat } from "../drivers/pi-reply-format.ts";
@@ -111,7 +112,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const provider = voiceProvider(cfg);
     const settings = structuredClone({ tts: cfg.tts, smartVoice: options });
     if (!deps.voiceReady(cfg, voice)) return replyLog(turnId, "smart-voice", "tts-unavailable");
-    const lines = () => deps.store.activePath(threadId).filter(m => m.turnId === turnId && m.role === "bot");
+    const lines = () => deps.store.activePath(threadId).filter(m => !m.displayOnly && m.turnId === turnId && m.role === "bot");
     const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
     if (!target?.text?.trim() || lines().some(audio)) return skip();
     const current = () => {
@@ -168,7 +169,7 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
       if (request) await smartNote(turn, cfg, request).catch(() => replyLog(turn.turnId!, "smart-voice", "tts-error"));
       return;
     }
-    const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === turn.turnId);
+    const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => isAssistantText(message) && message.turnId === turn.turnId);
     const said = lines();
     if (said.some(audio)) return;
     const reply = (said.findLast((message) => message.turnTerminal) ?? said.at(-1))?.text ?? "";

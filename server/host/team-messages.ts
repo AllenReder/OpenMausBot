@@ -1,3 +1,4 @@
+import { isAssistantText } from "../assistant-text.ts";
 import { userErrorThrown } from "../user-errors.ts";
 // A Team Cloud's people as people a bot can name. Whatever is addressed to a teammate reaches their inbox
 // (person-inbox.ts): a tag of @Bob anywhere a teammate writes it, or in a bot's reply where Bob can see it, and
@@ -384,7 +385,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
     const speaker = line.from?.botId ? store.bot(line.from.botId) : store.botByThread(threadId);
     if (!speaker) return;
     const at: Where = group ? { bot: speaker, group } : { bot: speaker };
-    const texts = store.activePath(threadId).filter((message) => message.role === "bot" && message.kind === "text" && message.turnId === line.turnId
+    const texts = store.activePath(threadId).filter((message) => isAssistantText(message) && message.turnId === line.turnId
       && !message.inbox && (!group || message.from?.botId === speaker.id));
     for (const text of texts) {
       for (const hit of teammateMentions(text.text ?? "", mentionable(), botNames())) {
@@ -405,7 +406,7 @@ export function createTeamMessages(deps: TeamMessagesDeps) {
       if (line.role === "user" && line.kind === "text" && !line.peerAsk && line.sender?.id) personWrote(change.threadId, line);
     } else if (change.type === "message.patch") {
       const line = change.message;
-      if (line.role === "bot" && line.kind === "text" && line.turnId && line.turnSucceeded !== undefined) turnSettled(change.threadId, line);
+      if (isAssistantText(line) && line.turnId && line.turnSucceeded !== undefined) turnSettled(change.threadId, line);
     }
   }) : () => {};
 

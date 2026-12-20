@@ -837,7 +837,7 @@ export function onConfigSaved(listener: (before: JsonObject, after: JsonObject) 
 }
 
 /** Secrets are never echoed back; callers report configured-or-not only. */
-type SaveSectionOverrides = Pick<ConfigPatch, "smartVoice" | "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">;
+type SaveSectionOverrides = Pick<ConfigPatch, "chatUpdates" | "smartVoice" | "threads" | "newBots" | "imageGen" | "videoGen" | "browserEngine">;
 export function saveConfig(
   patch: Partial<Omit<AppConfig, keyof SaveSectionOverrides>> & SaveSectionOverrides,
   options: { replaceInstances?: boolean } = {},

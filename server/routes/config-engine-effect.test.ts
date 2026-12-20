@@ -23,7 +23,7 @@ describe("which config patches can change an engine's status", () => {
   });
 
   it("is every other field a patch can carry, whatever it holds", () => {
-    const quiet = new Set(["smartVoice", "language", "computerName", "everyBotRules", "onboarding", "profile", "features"]);
+    const quiet = new Set(["chatUpdates", "smartVoice", "language", "computerName", "everyBotRules", "onboarding", "profile", "features"]);
     const others = Object.keys(CONFIG_PATCH_FIELDS).filter((field) => !quiet.has(field));
     expect(others).toEqual(expect.arrayContaining(["anthropic", "openai", "openaiCompat", "xai", "opencodeGo", "composio", "box", "vps", "tts", "decider", "imageGen", "live", "signIn",
       "defaultModelSelection", "automaticRecovery", "localVm", "browserEngine", "browserProfiles", "threads", "context", "mcp"]));

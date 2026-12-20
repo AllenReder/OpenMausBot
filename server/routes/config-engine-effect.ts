@@ -6,6 +6,7 @@
 const WHOLE = "whole";
 
 const NO_ENGINE_EFFECT: Readonly<Record<string, typeof WHOLE | ReadonlySet<string>>> = {
+  chatUpdates: WHOLE,
   smartVoice: WHOLE,
   language: WHOLE,
   computerName: WHOLE,

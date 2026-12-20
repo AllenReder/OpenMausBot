@@ -2,6 +2,7 @@ import { productName } from "@/lib/brand";
 import { skillsLibraryEnabled } from "@/lib/feature-flags";
 import { t } from "@/lib/i18n";
 import { useStoreSelector } from "@/state/store-select";
+import { PiReplySettings } from "../../PiReplySettings";
 import { AdminOnly } from "../../AdminOnly";
 import { ExperimentalFeaturesRow, NewBotEffortRow } from "../../AppSettingsRows";
 import { AwayEmailsSetting } from "../../AwayEmailsSetting";
@@ -36,6 +37,9 @@ export function BotsPage() {
     <AdvancedPagePart anchor="new-bots"><SettingsGroup label={t("settings.bots.newBots")} block="new-bots">
       <SettingsRows><NewBotEffortRow /><DefaultBotSettings simple /></SettingsRows>
     </SettingsGroup></AdvancedPagePart>
+    {config?.chatUpdates && <AdvancedPagePart anchor="chat-updates"><AdminOnly><SettingsGroup block="chat-updates">
+      <SettingsRows><PiReplySettings section="chatUpdates" /></SettingsRows>
+    </SettingsGroup></AdminOnly></AdvancedPagePart>}
     {!(ctx.team && !ctx.admin) && <AdvancedSection anchor="remote-teammates"><AdminOnly><RemoteTeammatesSettings /></AdminOnly></AdvancedSection>}
     {!(ctx.team && !ctx.admin) && <AdvancedSection anchor="limits" also={["parallel", "group-turns", "tool-time", "keep-warm", "teammate-skills"]}><SettingsGroup label={t("settings.simple.more.limits")} block="limits">
       <SettingsRows selectWidth={160}>

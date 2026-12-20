@@ -1,4 +1,9 @@
 {
+  "piReply.updates": "Instant replies and progress",
+  "piReply.all": "Applies to all Pi bots on this host. Send a brief reply during longer tasks and share confirmed progress.",
+  "piReply.ack": "Instant reply instructions",
+  "piReply.progress": "Progress instructions",
+  "piReply.interval": "Minimum silence (ms)",
   "piReply.voice": "Smart voice notes",
   "piReply.scope": "Applies to all Pi bots on this host. Voice notes on every reply take priority where enabled.",
   "piReply.mode": "When to send voice",

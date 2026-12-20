@@ -60,6 +60,9 @@ describe("a reply as it streams from an older server", () => {
   it("stays drawn after the engine finishes until the transcript holds its saved message, then gives way", () => {
     delta("All done ");
     complete("All done here.");
+    noteLiveReplyMessage("t", { id: "update", role: "bot", kind: "text", turnId: "turn-1", displayOnly: true });
+    expect(liveReplies("t")[0]!.savedAs).toBeUndefined();
+    expect(streamedReply("update")).toBe(false);
     expect(shown(), "finished: the whole text").toEqual(["All done here."]);
     noteLiveReplyMessage("t", { id: "m1", role: "bot", kind: "text", turnId: "turn-1" });
     expect(liveReplies("t")[0]!.savedAs).toBe("m1");

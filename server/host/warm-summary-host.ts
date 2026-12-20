@@ -11,7 +11,7 @@
 // The person sees it the way they see compaction today: one activity line for Claude Code's summary, the summary note for
 // OpenMausBot's fold.
 import type { EngineCompactResult, IdleCompactResult } from "../contracts.ts";
-import { isContextMessage, type HandedState } from "../delta-context.ts";
+import { modelLine, isContextMessage, type HandedState } from "../delta-context.ts";
 import { sinceFreshStart } from "../fresh-start.ts";
 import { backgroundTextSlots, type JobSlots } from "../job-slots.ts";
 import { wakeHoldOf } from "../routine-due.ts";
@@ -107,7 +107,7 @@ export function summaryInstructions(messages: readonly Message[]): string {
 /** The handed state after a summary: the session holds everything before the last `KEPT_EXCHANGES` exchanges (in summary),
  * and those count as not seen yet, so the next turn sends them word for word. `exchanges`: how many were kept. */
 export function keptAfterSummary(messages: readonly Message[], session: string, before: HandedState | undefined): { state: HandedState; exchanges: number } {
-  const context = messages.filter(isContextMessage);
+  const context = messages.map(modelLine).filter(isContextMessage);
   const users = context.flatMap((m, index) => m.role === "user" ? [index] : []);
   const cut = users.length >= KEPT_EXCHANGES ? users[users.length - KEPT_EXCHANGES]! : 0;
   const through = cut > 0 ? context[cut - 1]!.id : undefined;

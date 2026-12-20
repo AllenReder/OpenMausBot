@@ -16,6 +16,7 @@ export function hostSettings(cfg: AppConfig, hostedModels: boolean, maxConcurren
     billing: { currency: cfg.billing?.currency ?? "USD", prices: cfg.billing?.prices ?? {} },
     rooms: { turnTimeoutMinutes: roomTurnTimeoutMinutes(cfg) },
     mcp: { callTimeoutMinutes: mcpCallTimeoutMinutes(cfg) },
+    chatUpdates: hostedModels ? undefined : cfg.chatUpdates ?? { enabled: false },
     smartVoice: hostedModels ? undefined : cfg.smartVoice ?? { enabled: false },
     newBots: cfg.newBots?.effort ? { effort: cfg.newBots.effort } : {},
     threads: {

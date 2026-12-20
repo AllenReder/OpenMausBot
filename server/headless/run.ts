@@ -133,7 +133,7 @@ const HEADLINE: Record<number, string> = {
 };
 
 function finalReply(messages: readonly Rec[] | undefined): { text: string; from?: string; files: string[] } | undefined {
-  const reply = [...(messages ?? [])].reverse().find((message) => message.role === "bot" && message.kind === "text" && message.text?.trim());
+  const reply = [...(messages ?? [])].reverse().find((message) => !message.displayOnly && message.role === "bot" && message.kind === "text" && message.text?.trim());
   return reply ? { text: reply.text, ...(reply.from?.name ? { from: reply.from.name } : {}), files: messageFileTargets(reply.text) } : undefined;
 }
 

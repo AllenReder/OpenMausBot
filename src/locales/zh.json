@@ -1,4 +1,9 @@
 {
+  "piReply.updates": "即时回应与进展",
+  "piReply.all": "适用于本机所有 Pi 机器人。耗时任务开始时简短回应，有新结果时再更新。",
+  "piReply.ack": "即时回应提示词",
+  "piReply.progress": "进展提示词",
+  "piReply.interval": "最短静默间隔（毫秒）",
   "piReply.voice": "智能语音留言",
   "piReply.scope": "适用于本机所有 Pi 机器人。启用「每条回复都附语音留言」的机器人优先使用该功能。",
   "piReply.mode": "发送时机",

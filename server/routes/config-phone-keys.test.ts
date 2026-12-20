@@ -22,6 +22,7 @@ async function put(from: { auth: RequestAuth; headers: Record<string, string> },
 
 it("restricts host reply settings to administrators on the computer", async () => {
   for (const caller of [standalone, viaDesktop, { auth: { kind: "loopback", scopes: ["client"] } as RequestAuth, headers: {} }]) {
+    expect((await put(caller, { chatUpdates: { enabled: true } })).status).toBe(403);
     expect((await put(caller, { smartVoice: { enabled: true } })).status).toBe(403);
   }
 });

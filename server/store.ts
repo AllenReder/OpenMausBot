@@ -1,3 +1,4 @@
+import { isAssistantText } from "./assistant-text.ts";
 import { existsSync, mkdirSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path"; import { isDeepStrictEqual } from "node:util";
 
@@ -55,10 +56,9 @@ export type {
   BotActivity, GroupDefaultResponder, OptionCardData,
   SecretRequestCardData, Surface, TaskClosedBy, TaskOpenedBy, TaskUsage,
 } from "../shared/wire.ts";
-export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord } from "../shared/wire.ts";
-export type { InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
+export type { GroupTask as GroupTaskRecord, BotProject as BotProjectRecord, InstalledPlaybook, InstalledPackageMetadata, MausColor, MausExpression } from "../shared/wire.ts";
 
-export type Message = WireMessage & { /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string };
+export type Message = WireMessage & { /** Original Pi response anchored to a visible acknowledgement for model replay only. */ piOpening?: string; /** The turn an attach_file line was sent in; never makes it that turn's reply. */ sentInTurn?: string; /** Server-set only: a Cloud home's routine run prompt line, when that run was the owner's (cloud-lending.ts). */ ownerRoutineId?: string };
 
 export interface GroupPackageStamp {
   installId: string;
@@ -1088,7 +1088,7 @@ export class Store {
   markTerminalAssistantMessage(threadId: string, turnId: string): Message | null {
     const t = this.thread(threadId);
     const path = isLinearPath(t) ? t.messages : branchPath(t.messages, t.activeLeafId);
-    const message = path.findLast((m) => m.role === "bot" && m.kind === "text" && m.turnId === turnId);
+    const message = path.findLast((m) => isAssistantText(m) && m.turnId === turnId);
     if (!message || message.turnTerminal) return message ?? null;
     return this.patchMessage(threadId, message.id, { turnTerminal: true, turnCompletedAt: Date.now() });
   }

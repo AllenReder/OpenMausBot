@@ -784,7 +784,7 @@ export function readMessageText(
   const row = prepared(
       "SELECT at, role, text, json_extract(json, '$.from.name') AS from_name, " +
         "json_extract(json, '$.peerAsk.name') AS peer_name FROM messages " +
-        "WHERE thread_id = ? AND id = ? AND kind IN ('text', 'digest') AND text IS NOT NULL",
+        "WHERE thread_id = ? AND id = ? AND kind IN ('text', 'digest') AND json_extract(json, '$.displayOnly') IS NOT 1 AND text IS NOT NULL",
     )
     .get(threadId, messageId) as
     | { at: number; role: string; text: string; from_name: string | null; peer_name: string | null }
@@ -832,7 +832,7 @@ export function recallMessages(query: string, threadIds: readonly string[], limi
         `json_extract(m.json, '$.peerAsk.name') AS peer_name, substr(m.text, 1, ${PEER_NOTE_HEAD_CHARS}) AS head, ` +
         `snippet(messages_fts, 0, '[', ']', '…', ${SNIPPET_TOKENS}) AS snippet ` +
         "FROM messages_fts JOIN messages m ON m.rowid = messages_fts.rowid " +
-        `WHERE messages_fts MATCH ? AND m.kind IN ('text', 'digest') AND m.thread_id IN (${placeholders})${window.sql} ` +
+        `WHERE messages_fts MATCH ? AND json_extract(m.json, '$.displayOnly') IS NOT 1 AND m.kind IN ('text', 'digest') AND m.thread_id IN (${placeholders})${window.sql} ` +
         "ORDER BY (m.kind = 'digest'), bm25(messages_fts), m.at DESC LIMIT ?",
     )
     .all(match, ...threadIds, ...window.params, limit) as Array<{
@@ -871,7 +871,7 @@ export function recentMessages(threadIds: readonly string[], range: RecallRange,
     .prepare(
       "SELECT m.thread_id, m.id, m.at, m.role, json_extract(m.json, '$.from.name') AS from_name, " +
         `json_extract(m.json, '$.peerAsk.name') AS peer_name, substr(m.text, 1, ${Math.max(PEER_NOTE_HEAD_CHARS, RECENT_HEAD_CHARS)}) AS head ` +
-        `FROM messages m WHERE m.kind = 'text' AND m.text IS NOT NULL AND m.thread_id IN (${placeholders})${window.sql} ` +
+        `FROM messages m WHERE m.kind = 'text' AND m.text IS NOT NULL AND json_extract(m.json, '$.displayOnly') IS NOT 1 AND m.thread_id IN (${placeholders})${window.sql} ` +
         "ORDER BY m.at DESC LIMIT ?",
     )
     .all(...threadIds, ...window.params, limit) as Array<{
@@ -909,7 +909,7 @@ export interface ThreadLatest {
 export const LATEST_SAID_BY_BOT_SQL =
   "WITH latest(thread_id, id) AS MATERIALIZED (" +
   "SELECT j.value, (SELECT m2.id FROM messages m2 " +
-  "WHERE m2.thread_id = j.value AND m2.kind = 'text' AND m2.role = 'bot' AND m2.text IS NOT NULL AND m2.at >= ? " +
+  "WHERE m2.thread_id = j.value AND m2.kind = 'text' AND m2.role = 'bot' AND m2.text IS NOT NULL AND json_extract(m2.json, '$.displayOnly') IS NOT 1 AND m2.at >= ? " +
   "AND (json_extract(m2.json, '$.from.botId') IS NULL OR json_extract(m2.json, '$.from.botId') = ?) " +
   "ORDER BY m2.at DESC, m2.rowid DESC LIMIT 1) FROM json_each(?) j) " +
   "SELECT m.thread_id, m.id, m.at, substr(m.text, 1, 400) AS head " +

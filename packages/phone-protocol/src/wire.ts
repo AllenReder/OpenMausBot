@@ -452,6 +452,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   id: string;
   role: "bot" | "user";
   kind: "text" | "options" | "activity" | "screen" | "connector" | "secret" | "signin" | "routine.run" | "goal.run" | "burst" | "digest" | "compaction" | "call" | "widget" | "app" | "subagent";
+  /** Visible only, omitted from agent history and turn outcomes. */ displayOnly?: true;
   subagent?: SubagentRecord;
   text?: string;
   digest?: TurnDigest;
@@ -465,8 +466,7 @@ export interface WireMessage extends ServerTextLine, HelperIntroField, SetupCard
   attachments?: Array<
     | { kind: "image"; path: string; mime: string; name?: string; source?: string; fromTool?: true }
     | { kind: "file"; path: string; mime: string; name: string; source?: string }
-    /** `text` is the words the note speaks (secret-redacted when stored): clients show it behind a
-     * collapsed transcript, never as message body, and only original speech enters model replay. */
+    /** Show redacted speech in a collapsed transcript. Only original speech enters replay. */
     | { kind: "audio"; path: string; mime: string; durationMs?: number; text?: string; derived?: true }
   >;
   card?: OptionCardData;

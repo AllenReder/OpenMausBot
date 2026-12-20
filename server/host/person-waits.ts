@@ -144,7 +144,7 @@ export function createPersonWaits(deps: PersonWaitsDeps) {
         return;
       }
       if (!CARD_ROWS.has(change.message.kind)) {
-        const botSettled = change.type === "message" && change.message.role === "bot"
+        const botSettled = !change.message.displayOnly && change.type === "message" && change.message.role === "bot"
           && (change.message.kind === "text" || (change.message.kind === "digest" && change.message.turnSucceeded === true));
         if (withCards.has(change.threadId) && (routineReport(change.message) || (change.type === "message" && personWrote(change.message)) || botSettled)) refresh(change.threadId);
         return;

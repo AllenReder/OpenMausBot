@@ -4,6 +4,7 @@
 // happens once, kept with its time in first-hour.json, which the health report carries to the Admin. A person who already
 // has bots here (moved in from their computer, or made) is greeted with them instead, and is never offered the inbox
 // unasked: they came for those bots.
+import { isAssistantText } from "../assistant-text.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -244,10 +245,10 @@ export function createFirstHour(deps: FirstHourDeps) {
    * widget): a server line now would read as that answer. Server-written lines (no turnId) are not answers. */
   const personUnanswered = (threadId: string): boolean =>
     deps.store.activePath(threadId).findLast((message) =>
-      message.role === "user" ? message.kind === "text" : Boolean(message.turnId) && message.kind !== "activity" && message.kind !== "digest" && message.kind !== "compaction",
+      message.role === "user" ? message.kind === "text" : !message.displayOnly && Boolean(message.turnId) && message.kind !== "activity" && message.kind !== "digest" && message.kind !== "compaction",
     )?.role === "user";
   const answered = (threadId: string, from: number): boolean =>
-    deps.store.messagesFor(threadId).some((message) => message.role === "bot" && message.kind === "text" && message.at >= from);
+    deps.store.messagesFor(threadId).some((message) => isAssistantText(message) && message.at >= from);
   const soon = (step: () => Promise<void>): void => { setTimeout(() => void step(), SOON_MS).unref?.(); };
 
   /** One line from the Chief in its chat, unread, read by its next turn. */
@@ -386,7 +387,7 @@ export function createFirstHour(deps: FirstHourDeps) {
     look = null;
     if (!state || state.firstLookAt || state.lookSkipped) return;
     const since = deps.store.activePath(threadId).filter((message) => message.role === "bot" && message.at >= started);
-    const replied = outcome.ok && since.some((message) => message.kind === "text" && Boolean(message.text?.trim()));
+    const replied = outcome.ok && since.some((message) => !message.displayOnly && message.kind === "text" && Boolean(message.text?.trim()));
     if (replied) {
       mark({ firstLookAt: now(), lookRetryAt: undefined });
       deps.notify(bot, threadId, words().firstLookReady);

@@ -1,3 +1,4 @@
+import { isAssistantText } from "./assistant-text.ts";
 import type { WireMessage as Message } from "../shared/wire.ts";
 import { envWhole } from "./env-limits.ts";
 import { HOST_FAULT_WHY, hostFaultOf, retryCannotFix } from "./host-fault.ts";
@@ -166,7 +167,7 @@ export function incidentRequest(messages: readonly Pick<Message, "role" | "kind"
 export function incidentContext(messages: readonly Pick<Message, "role" | "kind" | "text" | "peerAsk">[]): Pick<Incident, "lastRequest" | "lastReply"> {
   return {
     lastRequest: incidentRequest(messages),
-    lastReply: messages.findLast((message) => message.role === "bot" && message.kind === "text" && message.text)?.text ?? null,
+    lastReply: messages.findLast((message) => isAssistantText(message) && message.text)?.text ?? null,
   };
 }
 

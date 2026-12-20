@@ -47,7 +47,7 @@ export const MAX_REVIEW_TOOL_CALLS = 4;
 const TOOL_RESULT_MAX_CHARS = 20_000;
 const SEARCH_HITS = 8;
 
-export type ReviewMessage = Pick<WireMessage, "role" | "kind" | "text" | "tool" | "from" | "turnId" | "card">;
+export type ReviewMessage = Pick<WireMessage, "role" | "kind" | "displayOnly" | "text" | "tool" | "from" | "turnId" | "card">;
 
 export interface ReviewSkill {
   name: string;
@@ -116,7 +116,7 @@ function entriesFor(messages: readonly ReviewMessage[], bot: { id: string; name:
   const entries: Entry[] = [];
   for (const message of messages) {
     const mine = room ? message.from?.botId === bot.id : !message.from || message.from.botId === bot.id;
-    if (message.kind === "text" && message.text?.trim()) {
+    if (!message.displayOnly && message.kind === "text" && message.text?.trim()) {
       if (message.role === "user") entries.push({ role: "person", speaker: "Person", text: message.text });
       else entries.push({ role: mine ? "self" : "other", speaker: mine ? bot.name : message.from?.name ?? "Another bot", text: message.text });
     } else if (message.kind === "activity" && message.tool?.name && !message.tool.setup && !message.tool.nameCode?.startsWith("chat.notice.") && mine) {
