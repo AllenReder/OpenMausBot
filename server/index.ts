@@ -88,7 +88,7 @@ import { createQueuedNotes, createWaitWords } from "./host/wait-words.ts";
 import { applyToolItemUpdate, createToolTurnMessages, startToolActivity } from "./host/tool-turn-messages.ts";
 import { landTurnFiles, parkedFilesKey, settleParkedFiles, takeParkedFiles, type ParkedTurnAttachment } from "./host/turn-attachments.ts";
 import { createChatUpdates } from "./host/chat-updates.ts";
-import { createReplyVoiceNotes, wantsReplyVoiceNote } from "./host/reply-voice-notes.ts";
+import { createReplyVoiceNotes, smartVoiceOptions } from "./host/reply-voice-notes.ts";
 import { runtimeRequestCardFields } from "./request-card.ts";
 import { TurnAllowStore, turnAllowKeyForRequest } from "./turn-allow.ts";
 import { priorDirectSend, recordDirectSteer, sendDirectSteer, settleRecordedSteers, type DirectApp, type DirectSendInput, type DirectSendReceipt } from "./direct-send.ts";
@@ -2770,7 +2770,7 @@ const { eventTurn, cloudGuestDriven, cloudGuestDrivenHandoff, outsideWorkStaysHe
 const { messagePage, messagePageBefore, messageWindow } = messagePages(store); const setupRecovery = createSetupRecovery(store); if (!hostedModels) restoreChatGptPlanSignIn({ cfg, rename: (ids) => store.renameInstances(ids), save: (patch) => saveConfig(patch), log: (line) => console.log(line) });
 function piReplyFor(bot: BotRecord, threadId: string, generation: string, requestMessageId: string, instance: { instanceId: string; driverKind: string }): SendTurnInput["piReply"] {
   if (instance.driverKind !== "piAgent" || hostedModels) return;
-  const voice = cfg.smartVoice?.enabled && !wantsReplyVoiceNote(bot, cfg);
+  const voice = smartVoiceOptions(bot, cfg);
   const options = cfg.chatUpdates;
   if (!voice && !options?.enabled) return;
   return {
