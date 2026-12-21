@@ -148,14 +148,18 @@ it.each([
   expect(deps.speak).not.toHaveBeenCalled();
 });
 
-it.each(["minimax", "openai"])("keeps derived speech visible but out of replay for %s", async provider => {
+it.each(["minimax", "chatterbox", "openai"])("passes custom expression tags to %s while keeping them out of captions and replay", async provider => {
   const { notes, deps, messages } = smartFixture(provider);
-  const generate = vi.fn(async () => "(laughs) Done.");
+  deps.config().smartVoice!.prompt = "Use (laughs) when it fits.";
+  const generate = vi.fn(async (_options: unknown, _task: string) => "(laughs) Done.");
   notes.register("t1", generate);
   await Promise.all([notes.turnSettled(settled), notes.turnSettled(settled)]);
-  expect(generate).toHaveBeenCalledWith(expect.anything(), expect.stringMatching(/Complete report[\s\S]*Be succinct/));
+  const task = generate.mock.calls[0]![1];
+  expect(task).toContain("Complete report");
+  expect(task).toContain("Use (laughs) when it fits.");
+  expect(task).not.toMatch(/expression tags|plain speech|MiniMax/i);
   expect(deps.speak).toHaveBeenCalledTimes(1);
-  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), provider === "minimax" ? "(laughs) Done." : "Done.", undefined);
+  expect(deps.speak).toHaveBeenCalledWith(expect.anything(), "(laughs) Done.", undefined);
   expect(messages[0].attachments?.[0]).toMatchObject({ text: "Done.", derived: true });
   expect(contextText(messages[0])).toBe("Complete report");
   messages[0].attachments!.push({ kind: "audio", path: "/manual", mime: "audio/mpeg", text: "Manual note" });
