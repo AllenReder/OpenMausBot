@@ -259,7 +259,7 @@ if (process.argv[2] === "exec") {
       if (hit) reply = hit[1];
     } catch {}
   }
-  event({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: reply } });
+  event({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: reply, phase: process.env.FAKE_CODEX_TEXT_PHASE } });
   event({ type: "turn.completed", usage: { input_tokens: 120, cached_input_tokens: 20, output_tokens: 7 } });
   process.exit(0);
 }
@@ -587,7 +587,7 @@ const playStreamScript = (script: NonNullable<ReturnType<typeof streamScriptFor>
         notify(step.say !== undefined ? "item/agentMessage/delta" : "item/reasoning/textDelta", { itemId: id, delta });
         return void setTimeout(send, script.ms);
       }
-      if (step.say !== undefined) notify("item/completed", { item: { id, type: "agentMessage", text } });
+      if (step.say !== undefined) notify("item/completed", { item: { id, type: "agentMessage", text, phase: step.phase } });
       setTimeout(next, script.ms);
     };
     send();
@@ -609,6 +609,10 @@ const playRoomPlanTurn = (msg: any, planPath: string) => {
   };
   const text = (msg.params?.input ?? []).filter((item: any) => item?.type === "text").map((item: any) => item.text).join("\n");
   if (!early) ack();
+  if (process.env.FAKE_CODEX_ROOM_TOOL === "1") {
+    notify("item/started", { item: { id: "c1", type: "commandExecution", command: "pwd" } });
+    notify("item/completed", { item: { id: "c1", type: "commandExecution", status: "completed", aggregatedOutput: "Fixture folder", exitCode: 0 } });
+  }
   // Loaded only in this mode: other tests run a copy of this file on its own.
   void import("./room-handoff-agent.ts").then(({ runRoomHandoffAgent }) => runRoomHandoffAgent(process.argv.slice(2), planPath, { message: { content: text } },
     // A later turn of one process carries on the thread it has loaded, with no thread/resume.
@@ -935,10 +939,10 @@ process.stdin.on("data", (chunk) => {
           out({ jsonrpc: "2.0", id: msg.id, error: { code: -32602, message: "experimental API required for permissions" } });
         } else if (process.env.FAKE_CODEX_MCP_START === "1") {
           // Codex starts MCP servers with the thread; one that fails leaves the thread without its tools.
-          const reply = { jsonrpc: "2.0", id: msg.id, result: { thread: { id: startedThreadId() }, model: "fake-codex-model", sandbox: resolvedSandbox(msg.params ?? {}) } };
+          const reply = { jsonrpc: "2.0", id: msg.id, result: { thread: { id: startedThreadId() }, model: process.env.FAKE_CODEX_STARTED_MODEL ?? "fake-codex-model", sandbox: resolvedSandbox(msg.params ?? {}) } };
           void startMcpServers().then((startup) => { mcpStartup = startup; dump(); threadReply(reply); });
         } else {
-          threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: startedThreadId(), ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, model: "fake-codex-model", sandbox: resolvedSandbox(msg.params ?? {}) } });
+          threadReply({ jsonrpc: "2.0", id: msg.id, result: { thread: { id: startedThreadId(), ...(process.env.FAKE_CODEX_ROLLOUT ? { path: process.env.FAKE_CODEX_ROLLOUT } : {}) }, model: process.env.FAKE_CODEX_STARTED_MODEL ?? "fake-codex-model", sandbox: resolvedSandbox(msg.params ?? {}) } });
         }
         break;
       case "turn/start": {

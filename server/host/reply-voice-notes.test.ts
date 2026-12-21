@@ -222,3 +222,33 @@ it.each(["stop", "internal", "skip", "failure", "branch", "manual", "new turn"])
     expect(messages[1].attachments).toBeUndefined();
   } else expect(deps.save).not.toHaveBeenCalled();
 });
+
+it.each(["valid", "wrong item", "wrong text", "unpersisted", "failed", "display only", "Pi only", "internal", "disabled during TTS", "oversize"])(
+  "binds Codex speech to its settled, persisted final item (%s)", async scenario => {
+    const { notes, deps, messages } = smartFixture();
+    const target = messages[0];
+    target.itemId = "t1:m2";
+    deps.config().smartVoice = { enabled: scenario === "Pi only", codexEnabled: scenario !== "Pi only" };
+    if (scenario === "unpersisted") messages.pop();
+    if (scenario === "failed") target.turnSucceeded = false;
+    if (scenario === "display only") target.displayOnly = true;
+    if (scenario === "oversize") target.text = "X".repeat(8001);
+    if (scenario === "disabled during TTS") deps.speak.mockImplementationOnce(async () => {
+      deps.config().smartVoice!.codexEnabled = false;
+      return { bytes: Buffer.from("mp3"), mime: "audio/mpeg" };
+    });
+    const request = vi.fn(async () => "Spoken.");
+    notes.register("t1", request, {
+      itemId: scenario === "wrong item" ? "t1:m1" : "t1:m2",
+      text: scenario === "wrong text" ? "Earlier text" : target.text!,
+    });
+    const turn = { ...settled, internal: scenario === "internal" };
+    await Promise.all([notes.turnSettled(turn), notes.turnSettled(turn)]);
+    expect(request).toHaveBeenCalledTimes(["valid", "disabled during TTS"].includes(scenario) ? 1 : 0);
+    if (scenario === "valid") {
+      expect(request).toHaveBeenCalledWith(expect.anything(), expect.stringContaining("Complete report"));
+      expect(target.attachments).toMatchObject([{ kind: "audio", text: "Spoken.", derived: true }]);
+      expect(contextText(target)).toBe("Complete report");
+    } else expect(deps.save).not.toHaveBeenCalled();
+  },
+);

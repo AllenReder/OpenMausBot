@@ -8,6 +8,7 @@ import { lastNonReceipt } from "../../src/lib/receipts.ts";
 import { replyFormat, replyStyle } from "../drivers/pi-reply-format.ts";
 import { replyLog } from "../drivers/pi-reply-log.ts";
 import type { ReplyRequest } from "../drivers/pi-reply.ts";
+import type { CodexFinalAnswer } from "../contracts.ts";
 import type { AppConfig } from "../config.ts";
 import type { BotRecord, Message, Store } from "../store.ts";
 import type { TurnStop } from "../turn-outcome.ts";
@@ -23,8 +24,8 @@ export function wantsReplyVoiceNote(bot: Pick<BotRecord, "voiceNoteEveryReply">,
   return bot.voiceNoteEveryReply ?? cfg.tts?.everyReply === true;
 }
 
-export function smartVoiceOptions(bot: Pick<BotRecord, "voiceNotes" | "voiceNoteEveryReply">, cfg: AppConfig) {
-  if (bot.voiceNotes !== false && !wantsReplyVoiceNote(bot, cfg) && cfg.smartVoice?.enabled) return cfg.smartVoice;
+export function smartVoiceOptions(bot: Pick<BotRecord, "voiceNotes" | "voiceNoteEveryReply">, cfg: AppConfig, codex = false) {
+  if (bot.voiceNotes !== false && !wantsReplyVoiceNote(bot, cfg) && (codex ? cfg.smartVoice?.codexEnabled : cfg.smartVoice?.enabled)) return cfg.smartVoice;
 }
 
 /** What the note says: the reply as speech, cut at the last sentence that fits, or at a word with an ellipsis. */
@@ -95,18 +96,18 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     return (ending.stop?.cause ?? ending.cause)?.trim().replace(/^error:\s*/i, "") || undefined;
   };
 
-  const requests = new Map<string, ReplyRequest>();
-  function register(turnId: string, request?: ReplyRequest) {
-    if (request) requests.set(turnId, request);
+  const requests = new Map<string, { request: ReplyRequest; codexFinal?: CodexFinalAnswer }>();
+  function register(turnId: string, request?: ReplyRequest, codexFinal?: CodexFinalAnswer) {
+    if (request) requests.set(turnId, { request, codexFinal });
     else requests.delete(turnId);
   }
 
-  async function smartNote(turn: SettledTurn, cfg: AppConfig, request: ReplyRequest) {
+  async function smartNote(turn: SettledTurn, cfg: AppConfig, request: ReplyRequest, codexFinal?: CodexFinalAnswer) {
     const { threadId, turnId, bot } = turn;
     if (!turnId) return;
     const skip = () => replyLog(turnId, "smart-voice", "filtered");
     const owner = deps.store.bot(bot.id);
-    const options = owner && smartVoiceOptions(owner, cfg);
+    const options = owner && smartVoiceOptions(owner, cfg, !!codexFinal);
     if (!owner || !options || turn.ending) return skip();
     const voice = owner.voice;
     const provider = voiceProvider(cfg);
@@ -115,14 +116,16 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
     const lines = () => deps.store.activePath(threadId).filter(m => !m.displayOnly && m.turnId === turnId && m.role === "bot");
     const target = lines().find(m => m.turnTerminal && m.turnSucceeded && m.kind === "text");
     if (!target?.text?.trim() || lines().some(audio)) return skip();
+    if (codexFinal && (target.itemId !== codexFinal.itemId || target.text !== codexFinal.text || target.text.length > 8000 || deps.redact(target.text, bot.id) !== target.text)) return skip();
     const current = () => {
       const config = deps.config(), live = deps.store.bot(bot.id);
       if (!live || live.voice !== voice || voiceProvider(config) !== provider ||
-          !isDeepStrictEqual(settings, { tts: config.tts, smartVoice: smartVoiceOptions(live, config) }) ||
+          !isDeepStrictEqual(settings, { tts: config.tts, smartVoice: smartVoiceOptions(live, config, !!codexFinal) }) ||
           !deps.voiceReady(config, voice)) return;
       const path = lines();
       if (path.some(audio)) return;
-      const reply = path.find(m => m.id === target.id && m.text === target.text && m.turnTerminal && m.turnSucceeded);
+      const reply = path.find(m => m.id === target.id && m.text === target.text && m.turnTerminal && m.turnSucceeded &&
+        (!codexFinal || (m.itemId === codexFinal.itemId && m.text === codexFinal.text)));
       if (reply) return { reply, config };
     };
     const optional = options.mode !== "always";
@@ -161,10 +164,10 @@ export function createReplyVoiceNotes(deps: ReplyVoiceNoteDeps) {
   async function turnSettled(turn: SettledTurn): Promise<void> {
     const cfg = deps.config();
     if (!turn.turnId || turn.stoppedByPerson || turn.internal) return;
-    const request = requests.get(turn.turnId);
+    const registration = requests.get(turn.turnId);
     requests.delete(turn.turnId);
     if (!wantsReplyVoiceNote(turn.bot, cfg)) {
-      if (request) await smartNote(turn, cfg, request).catch(() => replyLog(turn.turnId!, "smart-voice", "tts-error"));
+      if (registration) await smartNote(turn, cfg, registration.request, registration.codexFinal).catch(() => replyLog(turn.turnId!, "smart-voice", "tts-error"));
       return;
     }
     const lines = () => deps.store.messagesFor(turn.threadId).filter((message) => isAssistantText(message) && message.turnId === turn.turnId);

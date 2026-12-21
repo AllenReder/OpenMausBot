@@ -278,13 +278,13 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           ended.rejectWaiters(new Error("pi turn ended"));
           active.delete(threadId);
           flushAssistantText();
-          if (!keep) turn.piReply?.register(turnId);
+          if (!keep) turn.replyHelpers?.register(turnId);
           emit({
             ...base(threadId, turnId),
             type: "turn.completed",
             ...outcome,
           });
-          turn.piReply?.register(turnId);
+          turn.replyHelpers?.register(turnId);
           replies?.closeUnlessSpeaking();
         })();
         void completion.catch((error: Error) => {
@@ -601,7 +601,7 @@ export const PiDriver: ProviderDriver<PiConfig> = {
           // pi answers the prompt only after preflight accepts it, and rejects it while a compaction runs.
           replies?.settle();
           replies?.closeUnlessSpeaking();
-          const helper = turn.piReply;
+          const helper = turn.replyHelpers?.driver === "piAgent" ? turn.replyHelpers : undefined;
           if (helper) {
             updates?.end();
             updates = helper.updates?.(turnId);

@@ -1,5 +1,7 @@
 # Selective Pi voice notes
 
+[Codex smart voice notes](codex-replies.md) have a separate switch and require an explicit final answer.
+
 In desktop or web settings, open AI → Other services → Voice and calls and find Smart voice notes
 beside Voice note with every reply. This administrator setting applies across
 the host. Switches and selections save immediately. Text fields save on blur.

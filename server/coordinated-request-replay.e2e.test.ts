@@ -88,3 +88,46 @@ it("replays received teammate requests as historical input after an instance swi
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }
 }, hostTimeout(120_000));
+
+it("keeps Codex progress in the person's chat and out of delegation, resume and the settled result", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "omb-codex-handoff-"));
+  const plan = join(dir, "plan.json"), log = join(dir, "exec.jsonl"), gate = join(dir, "continue");
+  let session: Awaited<ReturnType<typeof launchVerificationServer>> | undefined;
+  try {
+    session = await launchVerificationServer({ ...process.env, FAKE_CODEX_MODE: "resume", FAKE_CODEX_ROOM_PLAN: plan,
+      FAKE_CODEX_LUNA: "1", FAKE_CODEX_STARTED_MODEL: "gpt-6-luna", FAKE_CODEX_VERSION: "codex-cli 0.179.0",
+      FAKE_CODEX_ROOM_TOOL: "1", FAKE_CODEX_TEXT_LOG: log, FAKE_CODEX_TEXT_PHASE: "final_answer",
+      FAKE_CODEX_TEXT_REPLY: "SAY: Progress marker.",
+    }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
+    const { info } = session;
+    const cli = (...args: string[]) => runControlOmb([...args, "--url", info.url]) as Promise<any>;
+    const api = (path: string, body?: unknown, method = "PATCH") => request(path,
+      body === undefined ? {} : { method, body: JSON.stringify(body) }, info.url) as Promise<any>;
+    const messages = async (id: string) => (await api(`/api/threads/${id}/messages`)).messages as Array<{ displayOnly?: boolean; text?: string }>;
+    await api("/api/config", { chatUpdates: { codexEnabled: true }, smartVoice: { codexEnabled: true } }, "PUT");
+    const chief = (await cli("new-bot", "--name", "Chief", "--section", "Leadership")).bot;
+    const lead = (await cli("new-bot", "--name", "Reviewer", "--section", "Engineering")).bot;
+    for (const bot of [chief, lead]) await api(`/api/bots/${bot.id}`,
+      { modelSelection: { instanceId: "codex", model: "gpt-6-luna" }, approvalMode: "ask" });
+    await api(`/api/bots/${chief.id}`, { chiefOfStaff: true, managedSections: ["Engineering"], acknowledgePeerScope: true });
+    writeFileSync(plan, JSON.stringify({
+      [chief.id]: { steps: [{ gateFile: gate, arguments: { bot_ids: [lead.id], message: "Check the report" } }], reply: "Assigned", resumeReply: "Report reviewed." },
+      [lead.id]: { delayMs: 6500, reply: "The report passes." },
+    }));
+    await cli("send", "--bot", chief.id, "--task", chief.activeTaskId, "--text", "Have Reviewer check the report.");
+    await expect.poll(async () => (await messages(chief.activeTaskId)).find(m => m.displayOnly)?.text, { timeout: 20000 }).toBe("Progress marker.");
+    writeFileSync(gate, "go");
+    const result = await cli("wait", "--bot", chief.id, "--task", chief.activeTaskId, "--timeout", "40");
+    expect(result.status).toBe("settled");
+    const child = readHandoffs(info.dataDir).find(node => node.botId === lead.id)!;
+    expect(child.status).toBe("completed");
+    expect((await messages(child.threadId)).some(m => m.displayOnly)).toBe(false);
+    const parent = await messages(chief.activeTaskId);
+    expect(parent.filter(m => m.displayOnly)).toHaveLength(1);
+    expect(parent.filter(m => m.text === "Report reviewed.")).toHaveLength(1);
+    expect(readFileSync(plan + ".evidence.jsonl", "utf8")).not.toContain("Progress marker.");
+    expect(readFileSync(log, "utf8").split("\n").filter(line => line.includes("Optional progress update"))).toHaveLength(1);
+  } finally {
+    try { await session?.close(); } finally { rmSync(dir, { recursive: true, force: true }); }
+  }
+}, hostTimeout(90000));

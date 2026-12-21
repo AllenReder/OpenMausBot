@@ -123,12 +123,16 @@ export type InstanceConfigMap = Record<InstanceId, InstanceConfig>;
 /** `allowed-once` grants only the asked-about action; `unavailable` is the fail-closed default: no answerer, no action. */
 export type RequestOutcome = "allowed-once" | "rejected" | "answered" | "unavailable";
 
+export interface CodexFinalAnswer { itemId: string; text: string }
+
 // Sessions start implicitly on the first turn; resumeCursor carries the provider-native continuation (e.g. a Claude session id).
 export interface SendTurnInput {
-  piReply?: {
+  replyHelpers?: {
+    driver: "piAgent" | "codex";
+    progressContext?(turnId: string, itemIds: readonly string[]): string | undefined;
     policy: import("./drivers/pi-reply.ts").ReplyPolicy;
     updates?(turnId: string): import("./drivers/pi-reply.ts").ChatUpdateTurn;
-    register(turnId: string, request?: import("./drivers/pi-reply.ts").ReplyRequest): void;
+    register(turnId: string, request?: import("./drivers/pi-reply.ts").ReplyRequest, codexFinal?: CodexFinalAnswer): void;
   };
   threadId: ThreadId;
   /** Drivers namespace process-level resources (broker socket, CLI session) by botId too: threadIds may coincide across bots. */

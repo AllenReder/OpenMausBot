@@ -42,6 +42,8 @@ import type {
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
+import { CODEX_REPLY_MODELS } from "../../shared/codex-reply.ts";
+import { createCodexReplies } from "./codex-reply.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
@@ -59,7 +61,9 @@ import { archivedNativeCodexThread, CODEX_MISSING_CREDENTIALS, CODEX_SIGN_IN_EXP
 import { codexTierOf } from "./codex-tier.ts"; import { codexChatgptLoginMark, codexLoginCheck, codexLoginStamp, keptCodexLogin, readCodexLogin, refreshCodexAccount } from "./codex-login.ts";
 import { keyRejected, noteKeyAccepted, noteKeyRejected } from "../key-rejections.ts";
 import { classifyResumeFailure, mayReplay, recoveryPromptFor, sessionRebuildNotice } from "../resume-recovery.ts";
-import { extractMcpImages, isOwnScreenTool, ownScreenMounts } from "../mcp-tool-images.ts"; import { codexImageInputs, withoutInlineImages } from "./codex-images.ts";
+import { extractMcpImages, isOwnScreenTool, ownScreenMounts } from "../mcp-tool-images.ts"; import { codexImageInputs } from "./codex-images.ts";
+import { codexNativeIncomingLogMessage, codexNativeLogMessage } from "./codex-native-log.ts";
+export { codexNativeIncomingLogMessage } from "./codex-native-log.ts";
 import { parseProtocolAskQuestions, questionChoices } from "../../shared/ask-question.ts";
 import { codexQuestionReply, openAsyncQuestion, type CodexAsk } from "./codex-questions.ts"; import { planChanges } from "./plan-checklist.ts";
 import { codexReleaseUpdate, codexUpdateCommand } from "./codex-update.ts";
@@ -133,52 +137,6 @@ function extendShellExclusions(policy: Record<string, unknown>, patterns: readon
   ]) };
 }
 
-/** Native instructions and image bytes stay out of diagnostics; the provider still gets the unmodified request. */
-function codexNativeLogMessage(message: unknown): unknown {
-  if (!message || typeof message !== "object" || Array.isArray(message)) return message;
-  const record = message as Record<string, unknown>;
-  const params = record.params;
-  if (!params || typeof params !== "object" || Array.isArray(params)) return message;
-  if (record.method === "thread/start" || record.method === "thread/resume") {
-    return { ...record, params: { ...params, developerInstructions: "[developer instructions omitted]" } };
-  }
-  if (record.method === "thread/inject_items") {
-    return { ...record, params: { ...params, items: "[developer instruction update omitted]" } };
-  }
-  if (record.method !== "turn/start") return message;
-  return withoutInlineImages("additionalContext" in params ? { ...record, params: { ...params, additionalContext: "[application context omitted]" } } : message);
-}
-
-/** A response arriving after its request timed out is still sanitized, never a secret-bearing orphan. */
-export function codexNativeIncomingLogMessage(
-  message: any,
-  sensitiveResponseIds: ReadonlySet<number>,
-): unknown {
-  if (message?.id !== undefined && sensitiveResponseIds.has(message.id)) {
-    return {
-      jsonrpc: message.jsonrpc,
-      id: message.id,
-      ...(message.error !== undefined
-        ? { error: "[config/read error omitted]" }
-        : { result: "[effective config omitted]" }),
-    };
-  }
-  if (message?.method === "item/completed" && message.params?.item?.type === "imageGeneration") {
-    return {
-      ...message,
-      params: {
-        ...message.params,
-        item: {
-          ...message.params.item,
-          result: `[generated image omitted · ${String(message.params.item.result ?? "").length} base64 chars]`,
-          savedPath: undefined,
-        },
-      },
-    };
-  }
-  return withoutInlineImages(message);
-}
-
 export const CodexDriver: ProviderDriver<CodexConfig> = {
   driverKind: DRIVER_KIND,
   metadata: { displayName: "Codex", supportsMultipleInstances: true, signInAccount: "ChatGPT" },
@@ -232,6 +190,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     let planGeneration = 0;
     let planSigningOut = false;
     let disposed = false;
+    let replyLifetime = new AbortController();
     let planWarning: string | undefined;
     let models = plan ? { default: "", options: [] } : routed ? { default: routed.models[0], options: routed.models.map(id => ({ id, label: id, ...(config.endpoint ? { custom: true } : {}) })) } : STATIC_CODEX_MODELS;
     const refreshModels = async (preserveExisting = false) => {
@@ -321,7 +280,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     const sendTurn = async (turn: SendTurnInput) => {
       if (startupModelRefresh) await startupRefreshNow(startupModelRefresh);
       turn = { ...turn, toolScope: assertToolScopeSupported(DRIVER_KIND, turn.toolScope) };
-      const generation = planGeneration;
+      const generation = planGeneration, replySignal = replyLifetime.signal;
       const assertPlanCurrent = () => {
         if (disposed) throw new Error("This provider was removed. Select a connected account and send again.");
         if (planAuth && (planSigningOut || generation !== planGeneration)) throw new Error("The ChatGPT account changed while this message was preparing. Select a connected account and send again.");
@@ -529,6 +488,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }, "bot")));
         const child = connection.child;
 
+      let replies: ReturnType<typeof createCodexReplies> | undefined;
       let abandoned = false, resumedNativeThread = false, busySession = false;
       let codexThreadId: string | null = null;
       let codexTurnId: string | null = null;
@@ -620,6 +580,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       // "codex exited null (signal SIGTERM) before turn/completed".
       let interruptRequested = false;
       const stop = async () => {
+        replies?.end();
         captureCliTree(child);
         stopRequested = true;
         stopSignal.abort();
@@ -643,6 +604,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
 
       const settle = async (ok: boolean, stopReason: string | null) => {
         if (state.settled) return;
+        const withVoice = replies?.finish(ok && !stopRequested && !abandoned && !disposed);
         state.settled = true; authBridge?.close();
         for (const finish of Array.from(asks.values())) finish("deny", "OpenMausBot: the turn ended", "system");
         for (const p of rpcPending.values()) p.reject(new Error("turn settled"));
@@ -650,7 +612,8 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const complete = () => {
           if (active.get(threadId)?.stop !== stop) return;
           active.delete(threadId);
-          emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
+          const publish = () => emit({ ...base(threadId, turnId), type: "turn.completed", ok, stopReason, cost: null, ...(state.usage ? { usage: state.usage } : {}), ...(!ok && state.invalidatedSessionId ? { invalidatedSessionId: state.invalidatedSessionId } : {}) });
+          if (withVoice) withVoice(publish); else publish();
         };
         if (ok && contract && keepable && codexThreadId && !stopRequested && !abandoned && !disposed && !mcpFailed
           && warm.keep(threadId, { connection, contract, nativeThreadId: codexThreadId, ...keepable })) return complete();
@@ -666,6 +629,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         const delayMs = quiet ? 0 : computeBackoff(attempt);
         if (quiet) announced = true;
         else emit({ ...base(threadId, turnId), type: "turn.retrying", attempt: ++attempt, delayMs, reason });
+        replies?.end();
         abandoned = true;
         releaseSlot();
         const exited = child.exitCode !== null || child.signalCode !== null;
@@ -682,6 +646,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         if (state.settled || abandoned || stopRequested || !codexThreadId || !codexTurnId) return "refused";
         if (child.exitCode !== null || child.signalCode !== null) return "refused";
         try {
+          replies?.end();
           const steerTimeoutMs = Math.max(1, Number(process.env.FAKE_CODEX_STEER_TIMEOUT_MS ?? 10_000) || 10_000);
           await request("turn/steer", {
             threadId: codexThreadId,
@@ -921,6 +886,9 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
         }
         if (msg.method.startsWith("item/") && p.item?.type !== "userMessage") state.streamed = true;
         switch (msg.method) {
+          case "model/rerouted":
+            replies?.end();
+            break;
           case "guardianWarning":
             if (typeof p.message === "string" && /automatic approval review.*timed out/i.test(p.message)) reviewWarning = true;
             break;
@@ -939,6 +907,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           case "item/agentMessage/delta": {
             const delta = typeof p.delta === "string" ? p.delta : "";
             if (delta) {
+              if (delta.trim()) replies?.mainText();
               state.sawStreamDelta = true;
               emit({ ...base(threadId, turnId), ...messageItem({ id: p.itemId }), type: "content.delta", streamKind: "assistant_text", delta });
             }
@@ -953,6 +922,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           case "item/commandExecution/outputDelta": { const output = codexCommandOutput(p); if (output) emit({ ...base(threadId, turnId), ...output }); break; }
           case "item/started": {
             const item = p.item ?? {};
+            replies?.item(true, item);
             const runs = item.type === "mcpToolCall" && item.tool === CALL_TOOL && typeof item.server === "string" && directoryMounts.has(item.server)
               ? directoryCallTarget(CALL_TOOL, item.arguments) : undefined;
             if (item.type === "mcpToolCall" && typeof item.server === "string" && typeof (runs ?? item.tool) === "string") noteToolUse(turn.botId, item.server, runs ?? item.tool);
@@ -1022,6 +992,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
               if (item.type === "contextCompaction" && codexThreadId) noteCodexCompaction(threadId, codexThreadId);
               emit(item.type === "reasoning" ? { ...base(threadId, turnId), type: "item.updated", itemType: "reasoning", tokens: null } : { ...base(threadId, turnId), type: "context.compacted" });
             }
+            replies?.item(false, item);
             break;
           }
           case "thread/tokenUsage/updated": {
@@ -1074,6 +1045,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
             break;
           }
           case "error": {
+            replies?.end();
             // 0.144 sends {message}; 0.139 and 0.160 nest {error:{message, codexErrorInfo}}.
             const error = p.error && typeof p.error === "object" ? p.error : { message: p.message };
             if (!error.message) break;
@@ -1304,6 +1276,17 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
         ];
+        if (turn.replyHelpers?.driver === "codex" && !config.managed && !replySignal.aborted &&
+            selection.model && CODEX_REPLY_MODELS.includes(selection.model) && (!startedModel || selection.model === startedModel) &&
+            (plan || config.endpoint || selection.modelProvider === OFFICIAL_CODEX_PROVIDER)) {
+          const replyEnv = childEnv();
+          if (planToken) replyEnv.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
+          replies = createCodexReplies(turn.replyHelpers, turnId, {
+            cli: config.cli, model: selection.model, env: replyEnv, lifetime: replySignal,
+            loginHome: ownLogin ? codexHome(env) ?? undefined : undefined,
+            providerArgs: plan ? chatgptPlanCodexArgs(false) : config.endpoint ? endpointCodexArgs(config.endpoint) : ["-c", 'model_provider="openai"'],
+          });
+        }
         const startTurn = () => {
           promptSubmitted = true;
           startingNativeTurn = true; keepable = { configDigest, cwd: turn.cwd ?? homedir(), identity: codexIdentityInputs(config.cli, env, ownLogin), provider: selection.modelProvider, model: turn.model && selection.serviceTier ? codexTierOf(turn.model)?.model ?? turn.model : turn.model ?? null, carried: { initialized, approvalParams, rolloutPath: rolloutAt?.path, legacySkills } };
@@ -1461,6 +1444,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     ...(!config.endpoint ? {
       startAuthentication: async () => {
         if (planSigningOut || disposed) throw new Error("This account is being disconnected. Wait before signing in again.");
+        replyLifetime.abort(); replyLifetime = new AbortController();
         if (planAuth) planGeneration++; // a new login may replace the account before its status is polled
         return (planAuth ?? authentication).start();
       },
@@ -1472,6 +1456,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
       },
       cancelAuthentication: () => (planAuth ?? authentication).cancel(),
       signOut: async () => {
+        replyLifetime.abort(); replyLifetime = new AbortController();
         if (!planAuth) {
           const mark = loginMark();
           await warm.closeAll("signed out"); await authentication.signOut();
@@ -1541,6 +1526,7 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
     },
     dispose: async () => {
       disposed = true;
+      replyLifetime.abort();
       planGeneration++;
       await authentication.dispose();
       await planAuth?.dispose();

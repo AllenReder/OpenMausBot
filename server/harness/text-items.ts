@@ -11,6 +11,11 @@ export function messageItem(item: { id?: unknown }): { itemId?: string } {
   return typeof item.id === "string" && item.id ? { itemId: item.id } : {};
 }
 
+export function scopedTextId(turnId: string | undefined, id: string): string {
+  const scope = `${turnId ?? "turn"}:`;
+  return id.startsWith(scope) || id.startsWith(MINTED) ? id : scope + id;
+}
+
 const isTurnBoundary = (event: RuntimeEvent) =>
   event.type === "turn.started" || event.type === "turn.completed" || event.type === "cap.exhausted" ||
   event.type === "session.exited" || (event.type === "runtime.error" && event.terminal === true);
@@ -51,8 +56,7 @@ export class TextItems {
     const current = this.active.get(threadId);
     const sameTurn = current && current.turnId === turnId;
     if (event.itemId) {
-      const scope = `${turnId ?? "turn"}:`;
-      const itemId = event.itemId.startsWith(scope) || event.itemId.startsWith(MINTED) ? event.itemId : `${scope}${event.itemId}`;
+      const itemId = scopedTextId(turnId, event.itemId);
       this.active.set(threadId, { turnId, itemId });
       return itemId;
     }

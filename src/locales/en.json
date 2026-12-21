@@ -1,4 +1,9 @@
 {
+  "piReply.codexModels": "Supported Codex models",
+  "piReply.codexProgress": "Codex progress",
+  "piReply.codexProgressInfo": "After a tool returns a result, Codex can share progress. No instant opening reply. Uses the current model on supported Codex CLI 0.179.0 setups. Extra usage may apply.",
+  "piReply.codexVoice": "Codex smart voice notes",
+  "piReply.codexVoiceInfo": "Uses the current model on supported Codex CLI 0.179.0 setups. Only confirmed final answers qualify. Every-reply notes take priority. Extra usage may apply.",
   "piReply.updates": "Instant replies and progress",
   "piReply.all": "Applies to all Pi bots on this host. Send a brief reply during longer tasks and share confirmed progress.",
   "piReply.ack": "Instant reply instructions",
@@ -12,7 +17,7 @@
   "piReply.prompt": "Voice instructions",
   "piReply.blank": "Leave blank to use the default",
   "piReply.more": "Advanced settings",
-  "piReply.model": "Helper model",
+  "piReply.model": "Pi helper model",
   "piReply.follow": "Follow the current Pi model",
   "piReply.warning": "The selected model receives the entire conversation and tool results.",
   "piReply.effort": "Reasoning effort",

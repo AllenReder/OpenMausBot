@@ -102,6 +102,7 @@ Use only mapped, tested commands:
 - [Codex browser routing and native search](codex-browser-routing.md)
 - [Claude subagent transcript isolation](claude-subagents.md)
 - [Codex helper event isolation](codex-helpers.md)
+- [Codex progress and smart voice notes](codex-replies.md)
 - [Qwen model route selection](qwen-models.md)
 - [Kimi subscription and Platform model selection](kimi-models.md)
 - [Team backups](team-backups.md)

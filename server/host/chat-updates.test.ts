@@ -9,7 +9,7 @@ import { Store } from "../store.ts";
 import { threadWaitState } from "../wait-thread.ts";
 import { titleConversationExcerpt } from "../thread-title.ts";
 import { messagePages } from "./message-pages.ts";
-import { createChatUpdates } from "./chat-updates.ts";
+import { codexProgressContext, createChatUpdates } from "./chat-updates.ts";
 import { turnReply } from "./brief.ts";
 
 const selection = () => ({ instanceId: "fixture", model: "fixture/main" });
@@ -214,4 +214,25 @@ it("drops a late acknowledgement as soon as main text starts", async () => {
   await setImmediate();
   turn.firstTools(() => true);
   expect(store.activePath(threadId).some(m => m.displayOnly)).toBe(false);
+});
+
+it("quotes only bounded redacted evidence from completed, matched tools in the current request", () => {
+  const { store, threadId, question } = fixture();
+  const read = (ids: string[]) => codexProgressContext(store.activePath(threadId), question.id, turnId, ids, s => s.replaceAll("secret", "***"));
+  const add = (id: string, output: string, turn = turnId, ok?: boolean) => store.appendMessage(threadId, {
+    role: "bot", kind: "activity", turnId: turn, tool: { name: "private command", itemId: id, input: "private args", output, ok },
+  });
+  add("a", "foreign", "other", true);
+  add("b", "unsettled");
+  add("plan", "synthetic", turnId, true);
+  expect(read(["a"])).toBeUndefined();
+  expect(read(["b"])).toBeUndefined();
+  add("c", "secret " + "x".repeat(5000) + "omitted", turnId, false);
+  const context = read(["a", "b", "c"]);
+  expect(context).toContain("Question");
+  expect(context).toContain('"ok":false,"excerpt":"***');
+  expect(context).not.toMatch(/foreign|private|unsettled|synthetic|secret|omitted/);
+  expect(context!.length).toBeLessThan(1200);
+  store.appendMessage(threadId, { role: "user", kind: "text", text: "New" });
+  expect(read(["c"])).toBeUndefined();
 });

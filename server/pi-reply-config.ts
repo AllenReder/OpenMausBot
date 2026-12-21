@@ -3,6 +3,7 @@ import type { JsonObject } from "./schema.ts";
 
 const replyOptionsSchema = z.object({
   enabled: z.boolean(),
+  codexEnabled: z.boolean().optional(),
   model: z.string().trim().regex(/^[^/\s]+\/\S+$/).max(256).optional(),
   prompt: z.string().trim().max(4000).optional(),
   effort: z.enum(["low", "medium", "high"]).optional(),

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { CODEX_REPLY_MODELS } from "../../shared/codex-reply";
 import { t } from "@/lib/i18n";
 import { api, type ConfigStatus } from "@/state/store";
 import { useStoreDispatch, useStoreSelector } from "@/state/store-select";
@@ -17,6 +18,7 @@ export function PiReplySettings({ section = "smartVoice" }: { section?: "smartVo
   const queue = useRef(Promise.resolve());
   if (!current) return null;
   const title = updates ? t("piReply.updates") : t("piReply.voice");
+  const codexTitle = updates ? t("piReply.codexProgress") : t("piReply.codexVoice");
   const models = new Set(instances.filter(i => i.driverKind === "piAgent" && !i.policy)
     .flatMap(i => i.models.options.filter(m => !m.orgBlocked && !m.needsCliUpdate && m.id.includes("/")).map(m => m.id)));
   function save(field: string, value: string | boolean | number) {
@@ -68,9 +70,12 @@ export function PiReplySettings({ section = "smartVoice" }: { section?: "smartVo
       message={error ? <span role="alert" className="text-danger">{error}</span> : saving ? <span role="status" className="sr-only">{t("settings.threads.saving")}</span> : undefined}>
       <Switch checked={current.enabled} disabled={saving} aria-label={title} onClick={() => save("enabled", !current.enabled)} />
     </SettingRow>
-    {current.enabled && <div className="flex flex-col gap-3 px-3 py-2">
+    <SettingRow title={codexTitle} subtitle={updates ? t("piReply.codexProgressInfo") : t("piReply.codexVoiceInfo")}>
+      <Switch checked={current.codexEnabled === true} disabled={saving} aria-label={codexTitle} onClick={() => save("codexEnabled", !current.codexEnabled)} />
+    </SettingRow>
+    {(current.enabled || current.codexEnabled) && <div className="flex flex-col gap-3 px-3 py-2">
       {updates ? <>
-        {prompt("acknowledgementPrompt", config?.chatUpdates?.acknowledgementPrompt, t("piReply.ack"))}
+        {current.enabled && prompt("acknowledgementPrompt", config?.chatUpdates?.acknowledgementPrompt, t("piReply.ack"))}
         {prompt("progressPrompt", config?.chatUpdates?.progressPrompt, t("piReply.progress"))}
       </> : <>
       <SettingRow title={t("piReply.mode")}>
@@ -83,15 +88,16 @@ export function PiReplySettings({ section = "smartVoice" }: { section?: "smartVo
       </>}
       <details>
         <summary className="cursor-pointer text-[13px] text-ink-secondary">{t("piReply.more")}</summary>
+        {current.codexEnabled && <p className="mt-2 text-[12px] text-ink-secondary">{t("piReply.codexModels")} {CODEX_REPLY_MODELS.join(", ")}</p>}
         {updates && <SettingRow title={t("piReply.interval")}>
           <input className={SETTINGS_INLINE_INPUT} type="number" required min={5000} max={600000} {...edit("intervalMs", config?.chatUpdates?.intervalMs ?? 5000, t("piReply.interval"))} />
         </SettingRow>}
-        <label className="mt-2 flex flex-col gap-1 text-[13px] text-ink">{t("piReply.model")}
+        {current.enabled && <label className="mt-2 flex flex-col gap-1 text-[13px] text-ink">{t("piReply.model")}
           <input className={SETTINGS_INPUT} maxLength={256} list={section + "-models"} placeholder={t("piReply.follow")}
             pattern={String.raw`[^\/\s]+/\S+`} {...edit("model", current.model, t("piReply.model"))} />
           <datalist id={section + "-models"}>{Array.from(models, model => <option key={model} value={model} />)}</datalist>
           <span className="text-[12px] text-ink-secondary">{t("piReply.warning")}</span>
-        </label>
+        </label>}
         <SettingRow title={t("piReply.effort")}>
           <Select aria-label={t("piReply.effort")} value={current.effort ?? "low"} disabled={saving} onChange={e => save("effort", e.target.value)}>
             {(["low", "medium", "high"] as const).map(level => <option key={level} value={level}>{t(`model.effort.${level}`)}</option>)}

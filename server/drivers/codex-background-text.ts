@@ -98,6 +98,7 @@ export interface CodexBackgroundArgsInput {
   model: string;
   modelProvider?: string | null;
   providerArgs: readonly string[];
+  replyEffort?: "low" | "medium" | "high";
   cwd: string;
 }
 
@@ -111,11 +112,12 @@ export function codexBackgroundArgs(input: CodexBackgroundArgsInput): string[] {
     "--sandbox", "read-only",
     "--cd", input.cwd,
     "--model", input.model,
-    "-c", `model_reasoning_effort=${JSON.stringify(CODEX_BACKGROUND_EFFORT)}`,
+    "-c", `model_reasoning_effort=${JSON.stringify(input.replyEffort ?? CODEX_BACKGROUND_EFFORT)}`,
     "-c", 'approval_policy="never"',
     "-c", 'web_search="disabled"',
     ...(input.modelProvider ? ["-c", `model_provider=${JSON.stringify(input.modelProvider)}`] : []),
     ...input.providerArgs,
+    ...(input.replyEffort ? ["-c", "features.tool_search=false", "-c", "project_doc_max_bytes=0"] : []),
     ...codexToolSurfaceArgs(),
     ...BACKGROUND_FEATURES_OFF.flatMap((feature) => ["-c", `features.${feature}=false`]),
     "-",
@@ -133,6 +135,7 @@ export interface CodexOneShotInput {
   model: string;
   modelProvider?: string | null;
   providerArgs: readonly string[];
+  replyEffort?: "low" | "medium" | "high";
   options?: TextGenerationOptions;
   timeoutMs?: number;
   describeError?: (message: string) => string;
@@ -144,7 +147,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
   const cwd = mkdtempSync(join(tmpdir(), "omb-codex-background-"));
   try {
     return await new Promise<string>((resolve, reject) => {
-      const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, cwd });
+      const argv = codexBackgroundArgs({ model: input.model, modelProvider: input.modelProvider, providerArgs: input.providerArgs, replyEffort: input.replyEffort, cwd });
       const child = input.spawn(input.cli, argv, { cwd, env: input.env, stdio: ["pipe", "pipe", "pipe"], botWork: true });
       const describe = input.describeError ?? ((message: string) => message.slice(0, 400));
       let settled = false;
@@ -157,6 +160,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
       let fatal = "";
       let usage: TextGenerationUsage | undefined;
       let completed = false;
+      let invalidReply = false;
 
       const finish = async (error?: Error) => {
         if (settled) return;
@@ -165,7 +169,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
         signal?.removeEventListener("abort", abort);
         // Windows keeps the folder locked until the process is gone.
         if (!closed) await input.kill(child).catch(() => undefined);
-        if (!error && usage) {
+        if ((!error || input.replyEffort) && usage) {
           try {
             onUsage?.(usage);
           } catch {
@@ -174,7 +178,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
         }
         if (error) reject(error);
         else if (!answer.trim()) reject(new Error("Codex background call returned no text"));
-        else resolve(answer.trim());
+        else resolve(input.replyEffort ? answer : answer.trim());
       };
       const abort = () => void finish(new Error("Codex background call aborted"));
       const timer = setTimeout(() => void finish(new Error(`Codex background call timed out${fatal ? `: ${describe(fatal)}` : ""}`)), input.timeoutMs ?? input.options?.timeoutMs ?? CODEX_BACKGROUND_TIMEOUT_MS);
@@ -184,17 +188,21 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
         const type = event?.type;
         if (type === "item.started" || type === "item.updated" || type === "item.completed") {
           const item = event.item ?? {};
-          if (!QUIET_ITEMS.has(item.type)) {
+          if (!QUIET_ITEMS.has(item.type) || (input.replyEffort && item.type !== "reasoning" && item.type !== "agent_message")) {
             void finish(new Error(`Codex background call tried to use a tool (${String(item.type ?? "unknown")})`));
             return;
           }
           if (type === "item.completed" && item.type === "agent_message" && typeof item.text === "string") {
+            if (input.replyEffort) {
+              if (answer || item.phase !== "final_answer" || item.delivery != null || item.questions != null || item.text.length > 650) invalidReply = true;
+            }
             answer = item.text;
             if (answer.length > CODEX_BACKGROUND_MAX_CHARS) void finish(new Error("Codex background answer exceeded its limit"));
           }
           return;
         }
         if (type === "turn.completed") {
+          if (completed) invalidReply = true;
           completed = true;
           const reported = event.usage ?? {};
           const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined);
@@ -247,6 +255,7 @@ export async function runCodexOneShot(input: CodexOneShotInput): Promise<string>
           try { onEvent(JSON.parse(buffer)); } catch {}
           buffer = "";
         }
+        if (input.replyEffort && (invalidReply || code !== 0 || fatal)) return void finish(new Error("Invalid Codex reply"));
         if (failure || (!completed && fatal)) return void finish(new Error(`Codex background call failed: ${describe(failure || fatal)}`));
         if (!completed) {
           const said = stderr.trim().split("\n").filter(Boolean).at(-1);
