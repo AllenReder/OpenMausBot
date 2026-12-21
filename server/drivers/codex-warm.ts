@@ -42,7 +42,7 @@ export interface CodexTurnLink {
  * outlive the turn that started it. */
 export class CodexConnection {
   nextId = 1;
-  /** `config/read` replies, which carry the person's configuration. */
+  /** Responses that must be redacted even after their original caller stopped waiting. */
   readonly sensitiveResponseIds = new Set<number>();
   stderr = "";
   /** Only stderr after the last protocol message can explain an exit. */
@@ -93,6 +93,31 @@ export class CodexConnection {
     return new Promise((resolve) => {
       this.asked.set(id, resolve);
       this.write({ jsonrpc: "2.0", id, method, params });
+    });
+  }
+
+  sample(params: { threadId: string; expectedTurnId: string; prompt: string; allowInProgressTurn: boolean; disableMcp: true; stream: false },
+    signal: AbortSignal): Promise<unknown> {
+    if (!this.alive || signal.aborted) return Promise.resolve(undefined);
+    const id = this.nextId++;
+    return new Promise(resolve => {
+      const finish = (value?: unknown) => {
+        this.asked.delete(id);
+        this.child.off("close", closed);
+        signal.removeEventListener("abort", abort);
+        resolve(value);
+      };
+      const closed = () => finish();
+      const abort = () => {
+        // A late sample must never reach the next turn's native event log.
+        this.sensitiveResponseIds.add(id);
+        void this.ask("thread/sample/cancel", { requestId: id });
+        finish();
+      };
+      this.asked.set(id, finish);
+      this.child.once("close", closed);
+      signal.addEventListener("abort", abort, { once: true });
+      this.write({ jsonrpc: "2.0", id, method: "thread/sample", params });
     });
   }
 

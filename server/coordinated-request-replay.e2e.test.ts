@@ -91,12 +91,12 @@ it("replays received teammate requests as historical input after an instance swi
 
 it("keeps Codex progress in the person's chat and out of delegation, resume and the settled result", async () => {
   const dir = mkdtempSync(join(tmpdir(), "omb-codex-handoff-"));
-  const plan = join(dir, "plan.json"), log = join(dir, "exec.jsonl"), gate = join(dir, "continue");
+  const plan = join(dir, "plan.json"), log = join(dir, "sample.jsonl"), gate = join(dir, "continue");
   let session: Awaited<ReturnType<typeof launchVerificationServer>> | undefined;
   try {
     session = await launchVerificationServer({ ...process.env, FAKE_CODEX_MODE: "resume", FAKE_CODEX_ROOM_PLAN: plan,
-      FAKE_CODEX_LUNA: "1", FAKE_CODEX_STARTED_MODEL: "gpt-6-luna", FAKE_CODEX_VERSION: "codex-cli 0.179.0",
-      FAKE_CODEX_ROOM_TOOL: "1", FAKE_CODEX_TEXT_LOG: log, FAKE_CODEX_TEXT_PHASE: "final_answer",
+      FAKE_CODEX_LUNA: "1", FAKE_CODEX_STARTED_MODEL: "gpt-6-luna", FAKE_CODEX_USER_AGENT: "fixture/0.179.0",
+      FAKE_CODEX_ROOM_TOOL: "1", FAKE_CODEX_SAMPLE_LOG: log,
       FAKE_CODEX_TEXT_REPLY: "SAY: Progress marker.",
     }, undefined, undefined, undefined, undefined, undefined, ["codex"]);
     const { info } = session;

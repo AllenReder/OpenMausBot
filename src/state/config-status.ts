@@ -24,7 +24,6 @@ export interface OpenAiCompatCustomHeadersSummary {
 
 /** GET /api/config — configured flags only; secrets are never echoed. */
 interface PiReplyOptions {
-  codexEnabled?: boolean;
   enabled: boolean;
   model?: string;
   effort?: "low" | "medium" | "high";

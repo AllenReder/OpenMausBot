@@ -1,66 +1,128 @@
-# Codex progress and smart voice notes
+# Codex reply cache experiment
 
-Enable Codex progress in Settings → Bots and Codex smart voice notes in
-Settings → AI → Other services → Voice and calls. Both default to off, even
-when the corresponding Pi switch is on. To exercise both on an isolated
-host with a working voice provider, its config.json can include
+**Offline prototype only.** The production driver does not enable either helper.
+The previous short, independent `codex exec` request changed the prompt and
+cache key. Its check of top-level `tools` also missed tools inside
+`input[].additional_tools`. There is no fallback to that request. No
+production login or chargeable endpoint has passed acceptance.
 
-```json
-{
-  "chatUpdates": { "enabled": false, "codexEnabled": true },
-  "smartVoice": { "enabled": false, "codexEnabled": true, "mode": "always" }
-}
-```
+## Run the isolated checks
 
-The Pi and Codex switches share the progress and voice prompts, effort,
-interval, timeouts and voice mode. The model override and opening prompt
-only apply to Pi. Each Codex helper runs a fresh ephemeral text request on
-the selected base model and provider, subject to host budgets. Expect extra
-latency and usage. There is no guarantee of cache reuse or usage reporting
-for an interrupted request.
-
-Only direct human turns qualify. Delegated work, automated turns, rooms and
-managed providers are excluded. The driver accepts OpenAI, ChatGPT plan and
-explicit Responses endpoints for the exact CLI version and model IDs in
-`shared/codex-reply.ts`. Custom config.toml providers and unknown versions
-or models skip both helpers. The repository's 0.167.0 CLI does not qualify.
-Each request gets an empty temporary home. For a native login the driver
-links only the login file, without reading or copying it. Keyring-only logins
-and machines that cannot link the file may skip the helpers. Account access
-must be checked separately from the offline tool exposure checks.
-
-* Codex CLI 0.179.0 can complete a command before emitting text from the same
-  model step. An opening reply cannot be timed reliably. Progress waits for
-  matched native command, file change, MCP or search results with visible
-  output and for the [quiet interval](chat-updates.md). A plan update cannot
-  trigger a bubble. New tools, main text, steering and settlement cancel
-  pending work. The helper receives the redacted current request (1,500
-  characters), up to four redacted tool excerpts (800 each) and the bounded
-  history of visible replies this turn. Progress is display-only.
-* [Smart voice](smart-voice.md) requires a successful terminal message on the
-  active path with the same scoped ID and text as a non-question
-  `final_answer`. Missing phase, commentary, partial answers, mismatches,
-  redaction changes and answers over 8,000 characters skip it. The helper
-  receives only the persisted answer and voice instructions. The derived
-  clip attaches to that message. Every-reply voice notes retain priority.
-
-## Offline check
-
-With the matching Codex executable, run from the repository root
+Use codex-cli 0.179.0 with repository dependencies present. Each command starts
+a disposable OpenMausBot server, a synthetic Responses provider and a speech
+fixture. The server gets a temporary home and a synthetic API key. The script
+posts a normal bot message through the host API. A local command returns
+`pwd` twice on the main turn. No model service or installed app is needed.
 
 ```sh
-node --experimental-strip-types scripts/verify-codex-replies.ts "$(command -v codex)" gpt-6-luna
+for model in gpt-6-luna gpt-6.2-astra
+do
+  for mode in hot cold tool
+  do
+    node --experimental-strip-types scripts/verify-codex-replies.ts "$(command -v codex)" "$model" "$mode" || exit 1
+  done
+done
 ```
 
-The script uses a disposable server and home, a synthetic API key and
-loopback Responses and speech fixtures. It enables only the Codex switches
-through the settings API, gives progress 12 seconds on a busy host, posts
-a normal message and runs a harmless
-`pwd` command on the main turn. It checks the actual requests for tools,
-continuation IDs, model selection and prompt leakage. It expects two main
-requests, one progress bubble, one derived voice attachment and separate
-usage records for both helpers. Repeat with each supported model when
-changing the CLI or helper arguments. Reject any combination that offers
-a tool even if the model ignores it. With 0.179.0, gpt-5.5 offered
-`apply_patch` and `tool_search`, and gpt-5.4-mini offered `message_user`.
-This fixture does not establish live account, hardware or audio quality.
+The only eligible targets are the sealed verification server's exact loopback
+endpoint and its in-repository fake App Server. The fixture sets
+`chatUpdates.codexEnabled` and `smartVoice.codexEnabled` through the settings
+API. It leaves both Pi switches off. No Codex switch is exposed in the app.
+
+## What to check
+
+The HTTP fixture compares the entire ordered main input against the start of
+every sample, including message IDs, developer messages, tool definitions,
+tool calls and outputs. It compares all remaining JSON settings except
+`client_metadata`, checks the model, provider route, cache key, session and
+thread headers, and rejects sample text in subsequent main requests. A fixture
+instruction marker must survive in the inherited prefix. The synthetic key
+must never enter the prompt. The check prints only metrics on success.
+
+Only a completed main response can populate the simulated cache. Samples
+never write to it. The fixture holds M2 and M3 open until a sample arrives.
+P1 matches all 9 items of M2 but can only reuse M1 in this simulation.
+P2 matches all 11 items of M3 but can only reuse M2. The voice request
+follows M3 and includes the completed answer. The cache source for an
+in-flight request can differ on a real provider.
+
+The following are **synthetic usage counts**, assigned by the loopback
+provider to exercise propagation and accounting. Both model names use the
+same numbers. These are neither measured token lengths nor live hits.
+
+| Request | Input | Hot cached | Cold-control cached | Hot source |
+| --- | ---: | ---: | ---: | --- |
+| M1 | 4096 | 0 | 0 | None |
+| M2 | 6144 | 4096 | 4096 | M1 |
+| P1 | 6656 | 4096 | 0 | M1 |
+| M3 | 8192 | 6144 | 6144 | M2 |
+| P2 | 8704 | 6144 | 0 | M2 |
+| Voice | 8704 | 8192 | 0 | M3 |
+
+The host ledger must show main totals of 18432 input and 10240 cached,
+plus three separate helper entries with the same model and instance.
+Hot mode expects two display-only bubbles and one derived voice attachment
+on the successful, persisted, non-question final answer. Cold mode forces
+only the helper cache counts to zero and must deliver nothing. Tool mode
+returns a valid command instead of text on every sample. It must produce no
+marker file, extra main activity, follow-up request, bubble or audio.
+The simulator cannot prove that a remote server would never execute a hosted tool.
+
+## Protocol and limits
+
+Generate both schemas with `codex app-server generate-json-schema --out DIR`
+and a second time with `--experimental` in a different directory.
+In 0.179.0 only the experimental schema contains `thread/sample` and
+`thread/sample/cancel`. The source must be loaded and the expected native
+turn must still be the latest. Only progress allows an in-flight turn.
+Cancellation targets the sample's own RPC ID. There is no raw event
+subscription, second login, credential copy, or injected history item.
+
+* Sampling inherits the model, effort and full native history. Only the
+  appended evidence is bounded and redacted. Isolating the entire inherited
+  history to visible excerpts would change the prefix. This needs explicit
+  privacy review before deployment. A prompt or format rule cannot restrict
+  what the service receives.
+* In the HTTP test, session ID and cache key stayed equal. Thread ID, turn
+  metadata and JSON client metadata changed. Both native requests carried
+  the rendered developer context in input. Neither used `previous_response_id`.
+  The App Server schema gives the caller no direct control of that field,
+  the prompt cache key or `tool_choice`. No live WebSocket route was tested.
+* The request retains `tool_choice: auto`. The sample protocol discards
+  attempted tool calls and returns null text in the local negative control.
+  `disableMcp` only covers specific incremental MCP windows. It cannot
+  guarantee suppression of every hosted tool. An ephemeral `thread/fork`
+  preserved the prefix and key in a separate probe, but its ordinary
+  `turn/start` has a tool execution loop. Resuming the source would write
+  the helper into the main history.
+* A warm App Server can accept voice sampling after settlement. When the
+  process is retired, sampling cannot rely on it. ChatGPT plan token bridges
+  close at settlement. Plan, hosted and native account routes remain disabled.
+  The repository's target CLI 0.167.0 is outside this experiment.
+* The response counts are available after a request. A zero or missing
+  cached count suppresses delivery and cannot prevent a charge for that call.
+  An interrupted call may lack usage. A positive count alone cannot identify
+  who warmed the prefix.
+
+## Before any live acceptance
+
+First establish a provider guarantee that the chosen route executes no
+server-side tools for samples, or use a supported API with enforceable
+tool selection and verify the resulting prefix again. Obtain approval for
+real usage and full inherited context. Use only synthetic long test data,
+one provider, account, model, transport and effort at a time. Use a fresh
+unique marker early in a cacheable prefix per run. Include a main-only
+cold start and a repeated main baseline. Run progress-only and voice-only
+trials with no earlier helper, then combined trials. Compare against a
+changed-prefix cold control with the same key. Compare at least the first
+and later main steps and capture the order of their completion relative to
+each helper. Record per-step input, cached input, available cache writes,
+provider, model and job, without recording prompts, credentials or raw IDs.
+Require repeatable reuse of the long distinctive main prefix beyond the
+common static baseline for both jobs. Use provider tracing if attribution
+is ambiguous. Reject missing counts or hits explainable by a previous helper.
+
+See [Prompt caching](https://developers.openai.com/api/docs/guides/prompt-caching),
+[App Server](https://learn.chatgpt.com/docs/app-server),
+[tool choice](https://developers.openai.com/api/docs/guides/function-calling)
+and [Responses WebSocket mode](https://developers.openai.com/api/docs/guides/websocket-mode).

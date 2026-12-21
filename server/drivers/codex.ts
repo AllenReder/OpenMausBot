@@ -42,8 +42,7 @@ import type {
 } from "../contracts.ts";
 import { newEventId, newId } from "../contracts.ts";
 import { codexSelectedProviderArgs, codexThreadSelection, decodeCodexSelection, OFFICIAL_CODEX_PROVIDER, readCodexModelCatalog, STATIC_CODEX_MODELS } from "./codex-catalog.ts";
-import { CODEX_REPLY_MODELS } from "../../shared/codex-reply.ts";
-import { createCodexReplies } from "./codex-reply.ts";
+import { canSample, createCodexReplies } from "./codex-reply.ts";
 import { codexBackgroundProviderArgs, codexBackgroundRoute, runCodexBackgroundRoute, runCodexOneShot } from "./codex-background-text.ts";
 import { augmentedPath } from "../env-path.ts";
 import { classifyError, computeBackoff, interruptibleDelay, RETRY_MAX_ATTEMPTS } from "./retry.ts";
@@ -1276,15 +1275,10 @@ export const CodexDriver: ProviderDriver<CodexConfig> = {
           ...(promptText ? [{ type: "text" as const, text: withTrailingTurnClock(promptText) }] : []),
           ...await codexImageInputs(turn.images),
         ];
-        if (turn.replyHelpers?.driver === "codex" && !config.managed && !replySignal.aborted &&
-            selection.model && CODEX_REPLY_MODELS.includes(selection.model) && (!startedModel || selection.model === startedModel) &&
-            (plan || config.endpoint || selection.modelProvider === OFFICIAL_CODEX_PROVIDER)) {
-          const replyEnv = childEnv();
-          if (planToken) replyEnv.OPENMAUSBOT_CHATGPT_TOKEN = planToken;
+        if (turn.replyHelpers?.driver === "codex" && !config.managed && !plan && !replySignal.aborted && codexThreadId &&
+            selection.model && (!startedModel || selection.model === startedModel) && canSample(initialized?.userAgent, selection.model, config.endpoint?.url)) {
           replies = createCodexReplies(turn.replyHelpers, turnId, {
-            cli: config.cli, model: selection.model, env: replyEnv, lifetime: replySignal,
-            loginHome: ownLogin ? codexHome(env) ?? undefined : undefined,
-            providerArgs: plan ? chatgptPlanCodexArgs(false) : config.endpoint ? endpointCodexArgs(config.endpoint) : ["-c", 'model_provider="openai"'],
+            connection, threadId: codexThreadId, turnId: () => codexTurnId, model: selection.model, lifetime: replySignal,
           });
         }
         const startTurn = () => {

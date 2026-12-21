@@ -35,6 +35,23 @@ afterEach(async () => {
   }
 });
 
+it("cancels only the sample RPC and keeps its late result out of the next turn log", async () => {
+  const { connection } = session();
+  const write = vi.spyOn(connection, "write").mockImplementation(() => {});
+  const controller = new AbortController();
+  const sample = connection.sample({
+    threadId: "native", expectedTurnId: "t", prompt: "private", allowInProgressTurn: true, disableMcp: true, stream: false,
+  }, controller.signal);
+  controller.abort();
+  expect(await sample).toBeUndefined();
+  expect(write.mock.calls.map(([message]) => message)).toEqual([
+    expect.objectContaining({ id: 1, method: "thread/sample" }),
+    expect.objectContaining({ id: 2, method: "thread/sample/cancel", params: { requestId: 1 } }),
+  ]);
+  expect(connection.sensitiveResponseIds.has(1)).toBe(true);
+  expect(connection.alive).toBe(true);
+});
+
 describe("a Codex app-server's launch contract", () => {
   it("names what changed and never carries a value", () => {
     const before = contract();

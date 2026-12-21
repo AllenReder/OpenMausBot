@@ -259,7 +259,7 @@ if (process.argv[2] === "exec") {
       if (hit) reply = hit[1];
     } catch {}
   }
-  event({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: reply, phase: process.env.FAKE_CODEX_TEXT_PHASE } });
+  event({ type: "item.completed", item: { id: "item_2", type: "agent_message", text: reply } });
   event({ type: "turn.completed", usage: { input_tokens: 120, cached_input_tokens: 20, output_tokens: 7 } });
   process.exit(0);
 }
@@ -665,6 +665,13 @@ process.stdin.on("data", (chunk) => {
         const reply = () => out({ jsonrpc: "2.0", id: msg.id, result: { ok: true, userAgent: process.env.FAKE_CODEX_USER_AGENT ?? "codex_cli_rs/0.166.0" } });
         if (process.env.FAKE_CODEX_STARTUP_DELAY_MS) setTimeout(reply, Number(process.env.FAKE_CODEX_STARTUP_DELAY_MS));
         else reply();
+        break;
+      }
+      case "thread/sample": {
+        const { expectedTurnId, prompt } = msg.params;
+        if (process.env.FAKE_CODEX_SAMPLE_LOG) appendFileSync(process.env.FAKE_CODEX_SAMPLE_LOG, JSON.stringify({ prompt }) + "\n");
+        out({ jsonrpc: "2.0", id: msg.id, result: { sourceTurnId: expectedTurnId, text: process.env.FAKE_CODEX_TEXT_REPLY,
+          inputTokens: 10240, cachedInputTokens: 8192, outputTokens: 8 } });
         break;
       }
       case "thread/unarchive":

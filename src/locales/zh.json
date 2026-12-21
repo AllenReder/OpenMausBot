@@ -1,9 +1,4 @@
 {
-  "piReply.codexModels": "支持的 Codex 模型",
-  "piReply.codexProgress": "Codex 进展",
-  "piReply.codexProgressInfo": "工具返回结果后可发送进展，暂不支持首条即时回应。仅限 Codex CLI 0.179.0 已验证的当前模型，可能产生额外用量。",
-  "piReply.codexVoice": "Codex 智能语音留言",
-  "piReply.codexVoiceInfo": "仅为明确标记的成功最终回复生成。每条回复都附语音留言时优先使用原功能。仅限 Codex CLI 0.179.0 已验证的当前模型，可能产生额外用量。",
   "piReply.updates": "即时回应与进展",
   "piReply.all": "适用于本机所有 Pi 机器人。耗时任务开始时简短回应，有新结果时再更新。",
   "piReply.ack": "即时回应提示词",
@@ -17,7 +12,7 @@
   "piReply.prompt": "语音提示词",
   "piReply.blank": "留空使用默认提示词",
   "piReply.more": "高级设置",
-  "piReply.model": "Pi 辅助模型",
+  "piReply.model": "辅助模型",
   "piReply.follow": "跟随当前 Pi 模型",
   "piReply.warning": "所选模型将收到完整对话和工具结果。",
   "piReply.effort": "思考强度",

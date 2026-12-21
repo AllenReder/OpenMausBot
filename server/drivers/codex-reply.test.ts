@@ -1,10 +1,9 @@
-import { existsSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
-import { FAKE_CLI, useCodexTurns } from "../testing/codex-driver-turns.ts";
-import { CODEX_REPLY_VERSION } from "../../shared/codex-reply.ts";
-import { codexReplyRequest, createCodexReplies } from "./codex-reply.ts";
+import { useCodexTurns } from "../testing/codex-driver-turns.ts";
+import { canSample, codexReplyRequest, createCodexReplies } from "./codex-reply.ts";
 import type { ReplyRequest, UpdateKind } from "./pi-reply.ts";
 
 function fixture() {
@@ -17,11 +16,12 @@ function fixture() {
     updates: () => updates, progressContext: vi.fn(() => "Visible evidence"),
   } satisfies NonNullable<SendTurnInput["replyHelpers"]>;
   const lifetime = new AbortController();
+  const sample = { text: "SAY: Done.", sourceTurnId: "native-turn", inputTokens: 120, outputTokens: 7, cachedInputTokens: 20 };
   const route = {
-    cli: FAKE_CLI, model: "gpt-6-luna", providerArgs: [], lifetime: lifetime.signal,
-    env: { ...process.env, FAKE_CODEX_VERSION: CODEX_REPLY_VERSION, FAKE_CODEX_TEXT_PHASE: "final_answer", FAKE_CODEX_TEXT_REPLY: "SAY: Done." } as NodeJS.ProcessEnv,
+    model: "gpt-6-luna", lifetime: lifetime.signal, threadId: "native", turnId: (): string | null => "native-turn",
+    connection: { sample: vi.fn<(params: unknown, signal: AbortSignal) => Promise<unknown>>().mockResolvedValue(sample) },
   };
-  return { helpers, route, lifetime, updates, replies: createCodexReplies(helpers, "t", route) };
+  return { sample, helpers, route, lifetime, updates, replies: createCodexReplies(helpers, "t", route) };
 }
 
 const final = { type: "agentMessage", phase: "final_answer", id: "m", text: "Answer" };
@@ -95,90 +95,71 @@ it.each(["main", "end", "new tool", "settle"])("drops delayed progress when supe
 
 describe("Codex helper CLI and main driver", () => {
   const fx = useCodexTurns();
-  it.each(["model", "version", "budget", "acknowledge", "cancel"])("does not launch exec for %s", async reason => {
+  it("requires the tested CLI, explicit loopback provider and isolated test environment", () => {
+    const endpoint = "http://127.0.0.1:1234/v1";
+    const ua = "openmausbot/0.179.0 (test)";
+    vi.stubEnv("OMB_TEST_CODEX_SAMPLE_URL", endpoint);
+    vi.stubEnv("OMB_TEST_SEALED_PATH", "0");
+    expect(canSample(ua, "gpt-6-luna", endpoint)).toBe(false);
+    vi.stubEnv("OMB_TEST_SEALED_PATH", "1");
+    expect(canSample(ua, "gpt-6-luna", endpoint)).toBe(true);
+    expect(canSample(ua, "gpt-6-luna")).toBe(false);
+    expect(canSample(ua, "gpt-6-luna", "https://example.invalid/v1")).toBe(false);
+    expect(canSample(ua, "other", endpoint)).toBe(false);
+    expect(canSample("openmausbot/0.167.0", "gpt-6-luna", endpoint)).toBe(false);
+  });
+
+  it.each(["missing turn", "budget", "acknowledge", "cancel"])("skips sampling for %s", async reason => {
     const { helpers, route, lifetime } = fixture();
-    const log = route.env.FAKE_CODEX_TEXT_LOG = join(fx.scratch, "calls");
-    if (reason === "model") route.model = "gpt-5.4-mini";
-    if (reason === "version") route.env.FAKE_CODEX_VERSION = "codex-cli 0.180.0";
+    if (reason === "missing turn") route.turnId = () => null;
     if (reason === "budget") helpers.policy.check.mockImplementation(() => { throw new Error("cap"); });
     if (reason === "cancel") lifetime.abort();
     expect(await codexReplyRequest(helpers, "t", route)({}, "prompt", reason === "acknowledge" ? "acknowledge" : "progress")).toBeUndefined();
-    expect(existsSync(log)).toBe(false);
+    expect(route.connection.sample).not.toHaveBeenCalled();
     expect(helpers.policy.book).not.toHaveBeenCalled();
   });
 
-  it.each(["tool", "fail", "hang", "no phase", "commentary", "spaces", "skip always"])("rejects helper %s", async reason => {
-    const { helpers, route } = fixture();
-    if (reason === "spaces") route.env.FAKE_CODEX_TEXT_REPLY = " SAY: Done.";
-    if (reason === "skip always") route.env.FAKE_CODEX_TEXT_REPLY = "SKIP";
-    if (reason === "no phase") delete route.env.FAKE_CODEX_TEXT_PHASE;
-    if (reason === "commentary") route.env.FAKE_CODEX_TEXT_PHASE = reason;
-    route.env.FAKE_CODEX_TEXT_MODE = reason;
-    const request = codexReplyRequest(helpers, "t", route);
-    expect(await request({ mode: "always", timeoutMs: reason === "hang" ? 500 : 5000 }, "prompt")).toBeUndefined();
-    if (reason === "spaces" || reason === "skip always") expect(helpers.policy.book).toHaveBeenCalledOnce();
+  it.each([{ text: null }, { sourceTurnId: "other" }, { cachedInputTokens: null }, { cachedInputTokens: 0 },
+    { cachedInputTokens: 121 }, { text: " SAY: Done." }, { text: "SKIP" }])("drops unusable samples and books reported usage %j", async fields => {
+    const { helpers, route, sample } = fixture();
+    route.connection.sample.mockResolvedValue({ ...sample, ...fields });
+    expect(await codexReplyRequest(helpers, "t", route)({ mode: "always" }, "prompt")).toBeUndefined();
+    expect(helpers.policy.book).toHaveBeenCalledOnce();
   });
 
-  it("books one independent call on the selected model, disregarding the Pi model override", async () => {
+  it("inherits native settings and books the sample separately from the main turn", async () => {
     const { helpers, route, replies, updates } = fixture();
-    const log = route.env.FAKE_CODEX_TEXT_LOG = join(fx.scratch, "calls");
     replies.item(true, tool);
     replies.item(false, tool);
     expect(await updates.ready.mock.calls[0][1]({ model: "other/pi", effort: "medium" }, "progress")).toBe("Done.");
-    const { argv, prompt, env } = JSON.parse(readFileSync(log, "utf8"));
-    expect(env.HOME).not.toBe(route.env.HOME);
-    expect(env.CODEX_HOME).toBe(join(env.HOME, ".codex"));
-    expect(existsSync(env.HOME)).toBe(false);
-    expect(argv).toContain("--ephemeral");
-    expect(argv).toContain("--ignore-user-config");
-    expect(argv).toContain("features.tool_search=false");
-    expect(argv).toContain('model_reasoning_effort="medium"');
-    expect(argv[argv.indexOf("--model") + 1]).toBe(route.model);
-    expect(argv).not.toContain("resume");
-    expect(prompt).toBe("Visible evidence\nprogress");
+    expect(route.connection.sample).toHaveBeenCalledWith({
+      threadId: "native", expectedTurnId: "native-turn", prompt: "Visible evidence\nprogress",
+      disableMcp: true, stream: false, allowInProgressTurn: true,
+    }, expect.any(AbortSignal));
     expect(helpers.policy.book).toHaveBeenCalledWith(route.model, { input: 120, cachedInput: 20, output: 7 }, undefined, "progress");
+    await codexReplyRequest(helpers, "t", route)({}, "voice");
+    expect(route.connection.sample.mock.calls[1][0]).toMatchObject({ allowInProgressTurn: false });
   });
 
-  it.runIf(process.platform !== "win32")("isolates native login files, excluding home instructions and ambient API keys", async () => {
-    const { helpers, route, lifetime } = fixture();
-    const log = route.env.FAKE_CODEX_TEXT_LOG = join(fx.scratch, "calls");
-    route.env.FAKE_CODEX_TEXT_MODE = "hang";
-    route.env.OPENAI_API_KEY = "synthetic-ambient";
-    const login = join(fx.scratch, "auth.json");
-    writeFileSync(login, "{}");
-    writeFileSync(join(fx.scratch, "AGENTS.md"), "private instructions");
-    const result = codexReplyRequest(helpers, "t", { ...route, loginHome: fx.scratch })({ timeoutMs: 30000 }, "test");
-    try {
-      await vi.waitFor(() => expect(existsSync(log)).toBe(true), { timeout: 4000 });
-      const { env } = JSON.parse(readFileSync(log, "utf8"));
-      expect(env.OPENAI_API_KEY).toBeUndefined();
-      expect(readlinkSync(join(env.CODEX_HOME, "auth.json"))).toBe(login);
-      expect(existsSync(join(env.CODEX_HOME, "AGENTS.md"))).toBe(false);
-    } finally {
-      lifetime.abort();
-      await result;
-    }
-    expect(readFileSync(login, "utf8")).toBe("{}");
-    expect(existsSync(JSON.parse(readFileSync(log, "utf8")).env.HOME)).toBe(false);
-  }, 8000);
-
-  it("aborts an in-flight child on main text", async () => {
-    const { route, replies, updates } = fixture();
-    const log = route.env.FAKE_CODEX_TEXT_LOG = join(fx.scratch, "calls");
-    route.env.FAKE_CODEX_TEXT_MODE = "hang";
+  it.each(["main", "timeout", "dispose"])("cancels an active sample on %s", async scenario => {
+    const { route, replies, updates, lifetime } = fixture();
+    route.connection.sample.mockImplementation((_params, signal) => new Promise(resolve =>
+      signal.addEventListener("abort", () => resolve(undefined), { once: true })));
     replies.item(true, tool);
     replies.item(false, tool);
-    const result = updates.ready.mock.calls[0][1]({ timeoutMs: 30000 }, "progress");
-    await vi.waitFor(() => expect(existsSync(log)).toBe(true), { timeout: 4000 });
-    replies.mainText();
+    const result = updates.ready.mock.calls[0][1]({ timeoutMs: scenario === "timeout" ? 50 : 30000 }, "progress");
+    if (scenario === "main") replies.mainText();
+    if (scenario === "dispose") lifetime.abort();
     expect(await result).toBeUndefined();
-  }, 8000);
+    expect(route.connection.sample.mock.calls[0][1].aborted).toBe(true);
+  });
 
   it.each(["final_answer", "partial_answer", undefined])("only registers the scoped final after a real tool and phase %s", async phase => {
     const { helpers, route, updates } = fixture();
     const scripts = join(fx.scratch, "stream.json");
     writeFileSync(scripts, JSON.stringify({ "#reply": [{ say: "Working", phase: "commentary" }, { tool: "pwd" }, { say: "Final", phase }] }));
-    await fx.create({ environment: { FAKE_CODEX_STARTED_MODEL: route.model, FAKE_STREAM_SCRIPT: scripts, FAKE_STREAM_CADENCE: "20:0" } });
+    vi.stubEnv("OMB_TEST_SEALED_PATH", "1");
+    await fx.create({ environment: { FAKE_CODEX_USER_AGENT: "fixture/0.179.0", FAKE_CODEX_STARTED_MODEL: route.model, FAKE_STREAM_SCRIPT: scripts, FAKE_STREAM_CADENCE: "20:0" } });
     const { turnId } = await fx.instance.adapter.sendTurn({ threadId: "t", model: route.model, text: "#reply", replyHelpers: helpers });
     await fx.recorder.until(e => e.type === "turn.completed");
     expect(updates.ready.mock.calls.map(([kind]) => kind)).toEqual(["progress"]);
@@ -191,8 +172,9 @@ describe("Codex helper CLI and main driver", () => {
   it("keeps the main approval policy, ignores synthetic updates and child threads", async () => {
     const { helpers, route, updates } = fixture();
     const dump = join(fx.scratch, "seen.json");
+    vi.stubEnv("OMB_TEST_SEALED_PATH", "1");
     await fx.create({ mode: "helper-events", environment: {
-      FAKE_CODEX_DUMP: dump, FAKE_CODEX_STARTED_MODEL: route.model,
+      FAKE_CODEX_DUMP: dump, FAKE_CODEX_USER_AGENT: "fixture/0.179.0", FAKE_CODEX_STARTED_MODEL: route.model,
       FAKE_CODEX_PLANS: JSON.stringify([[{ step: "Test", status: "completed" }]]),
     } });
     await fx.instance.adapter.sendTurn({ threadId: "p", text: "Go", approvalMode: "ask", model: route.model, replyHelpers: helpers });

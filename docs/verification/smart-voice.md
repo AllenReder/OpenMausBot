@@ -1,6 +1,6 @@
 # Selective Pi voice notes
 
-[Codex smart voice notes](codex-replies.md) have a separate switch and require an explicit final answer.
+[Codex smart voice notes](codex-replies.md) are an offline cache experiment.
 
 In desktop or web settings, open AI → Other services → Voice and calls and find Smart voice notes
 beside Voice note with every reply. This administrator setting applies across

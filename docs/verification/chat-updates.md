@@ -34,7 +34,7 @@ new timing set intervalMs to 5000 or omit it in the isolated host.
 Only new tool results qualify. Text from the main model and delivered bubbles
 restart the quiet period. A pending result is superseded on tool start, a
 newer step, steering or settlement. There is no periodic polling. Ordinary direct human turns are eligible.
-Automations, rooms and managed hosted models are excluded. [Codex progress](codex-replies.md) has its own switch and no instant opening reply.
+Automations, rooms and managed hosted models are excluded. The [Codex cache experiment](codex-replies.md) runs only in an isolated fixture.
 
 ## Offline checks
 

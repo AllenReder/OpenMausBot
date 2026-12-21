@@ -1,78 +1,54 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { CODEX_REPLY_MODELS, CODEX_REPLY_VERSION } from "../../shared/codex-reply.ts";
-import { stripCredentialEnv } from "../credential-env.ts";
 import type { CodexFinalAnswer, SendTurnInput } from "../contracts.ts";
 import { scopedTextId } from "../harness/text-items.ts";
-import { execCli, killCliTree, spawnCli } from "../procs.ts";
-import { runCodexOneShot } from "./codex-background-text.ts";
-import type { ReplyOptions, ReplyRequest } from "./pi-reply.ts";
+import type { CodexConnection } from "./codex-warm.ts";
+import type { ReplyRequest } from "./pi-reply.ts";
 import { parseReply } from "./pi-reply-format.ts";
 import { replyLog } from "./pi-reply-log.ts";
 
 type Helpers = NonNullable<SendTurnInput["replyHelpers"]>;
 interface Route {
-  cli: string;
-  env: Record<string, string | undefined>;
+  connection: Pick<CodexConnection, "sample">;
+  threadId: string;
+  turnId(): string | null;
   model: string;
-  providerArgs: readonly string[];
   lifetime: AbortSignal;
-  loginHome?: string;
 }
 
-// codex-cli 0.179.0 reads home AGENTS.md and skill names even with --ignore-user-config.
-// Only link a native login. Never copy refresh tokens or share the main thread's catalog.
-function replyEnvironment(route: Route, home: string) {
-  const codex = join(home, ".codex");
-  mkdirSync(codex, { mode: 0o700 });
-  const login = route.loginHome && join(route.loginHome, "auth.json");
-  if (login && existsSync(login)) symlinkSync(login, join(codex, "auth.json"), "file");
-  const env = { ...route.env, HOME: home, USERPROFILE: home, CODEX_HOME: codex, CODEX_SQLITE_HOME: codex };
-  stripCredentialEnv(env, ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"]);
-  return env;
+// codex-cli 0.179.0 thread/sample retains tool_choice=auto and input.additional_tools.
+// Only the isolated fixtures can attest that the provider has no server-side tools.
+export function canSample(userAgent: unknown, model: string, endpoint?: string): boolean {
+  if (process.env.OMB_TEST_SEALED_PATH !== "1" || typeof userAgent !== "string") return false;
+  if (!["gpt-6-luna", "gpt-6.2-astra"].includes(model)) return false;
+  if (userAgent === "fixture/0.179.0") return true;
+  return /^openmausbot\/0\.179\.0(?: |$)/.test(userAgent) && !!endpoint &&
+    /^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(endpoint) && endpoint === process.env.OMB_TEST_CODEX_SAMPLE_URL;
 }
 
-function verifiedCli(route: Route, signal: AbortSignal) {
-  return new Promise<boolean>(resolve => {
-    execCli(route.cli, ["--version"], { env: route.env, timeout: 2000, signal },
-      (error, text) => resolve(!error && text.trim() === CODEX_REPLY_VERSION));
-  });
-}
+const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export function codexReplyRequest(helpers: Helpers, turnId: string, route: Route, cancel?: AbortSignal): ReplyRequest {
-  return async ({ effort = "low", timeoutMs = 12000, mode }: ReplyOptions, task, job = "smart-voice") => {
-    if (job === "acknowledge" || !CODEX_REPLY_MODELS.includes(route.model) || task.length > 32000) return;
+  return async ({ timeoutMs = 12000, mode }, prompt, job = "smart-voice") => {
+    const expectedTurnId = route.turnId();
+    if (job === "acknowledge" || !expectedTurnId || prompt.length > 32000) return;
     const timer = AbortSignal.timeout(timeoutMs);
     const signal = AbortSignal.any([timer, route.lifetime, ...(cancel ? [cancel] : [])]);
-    let home: string | undefined;
+    if (signal.aborted) return;
+    try { helpers.policy.check(); } catch { replyLog(turnId, job, "budget"); return; }
     try {
-      if (signal.aborted || !await verifiedCli(route, signal) || signal.aborted) { replyLog(turnId, job, "unsupported"); return; }
-      try { helpers.policy.check(); } catch { replyLog(turnId, job, "budget"); return; }
-      home = mkdtempSync(join(tmpdir(), "omb-reply-"));
-      const answer = await runCodexOneShot({
-        spawn: spawnCli, kill: killCliTree, cli: route.cli, env: replyEnvironment(route, home), model: route.model,
-        providerArgs: route.providerArgs, prompt: task, replyEffort: effort,
-        options: {
-          signal, timeoutMs,
-          onUsage({ input, output, cachedInput }) {
-            if (input !== undefined || output !== undefined) {
-              helpers.policy.book(route.model, { input: input ?? 0, output: output ?? 0, cachedInput }, undefined, job);
-            }
-          },
-        },
-      });
-      if (signal.aborted) return;
-      const result = parseReply(answer, job === "progress" ? 160 : 320, job === "progress" || mode !== "always");
-      if ("body" in result) return result.body;
-      replyLog(turnId, job, result.status);
+      const result = await route.connection.sample({
+        threadId: route.threadId, expectedTurnId, prompt,
+        allowInProgressTurn: job === "progress", disableMcp: true, stream: false,
+      }, signal);
+      if (!result || typeof result !== "object") return;
+      const { sourceTurnId, inputTokens: input, cachedInputTokens: cached, outputTokens: output, text } = result as Record<string, unknown>;
+      const cachedInput = count(cached) && count(input) && cached <= input ? cached : undefined;
+      if (count(input) && count(output)) helpers.policy.book(route.model, { input, output, cachedInput }, undefined, job);
+      if (!cachedInput || !count(output) || sourceTurnId !== expectedTurnId || signal.aborted || route.turnId() !== expectedTurnId) return;
+      const parsed = parseReply(text, job === "progress" ? 160 : 320, job === "progress" || mode !== "always");
+      if ("body" in parsed) return parsed.body;
+      replyLog(turnId, job, parsed.status);
     } catch {
       replyLog(turnId, job, timer.aborted ? "timeout" : signal.aborted ? "cancelled" : "error");
-    } finally {
-      if (home) {
-        try { rmSync(home, { recursive: true, force: true, maxRetries: 3 }); }
-        catch { replyLog(turnId, job, "error"); }
-      }
     }
   };
 }
