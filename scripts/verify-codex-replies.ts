@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { verificationServerArgs, verificationServerEnvironment } from "./control-omb.ts";
 import { waitForExit } from "../server/testing/cleanup.ts";
 import { freePortBlock } from "../server/testing/ports.ts";
+import { replyFormat } from "../server/drivers/pi-reply-format.ts";
 import type { Message } from "../server/store.ts";
 
 const cli = resolve(process.argv[2]);
@@ -17,9 +18,10 @@ let sessionHeader: string | undefined, threadHeader: string | undefined;
 const spoken: string[] = [], helpers: string[] = [];
 const problems: string[] = [];
 const mode = process.argv[4] ?? "hot";
-assert.ok(["hot", "cold", "tool"].includes(mode));
+assert.ok(["hot", "cold", "tool", "invalid"].includes(mode));
 assert.ok(["gpt-6-luna", "gpt-6.2-astra"].includes(model));
 const home = mkdtempSync(join(tmpdir(), "cr-"));
+const directText = "Return only the finished short text directly in the exact format above. Do not call tools, ask questions, outline a plan, or describe your process.";
 const marker = join(home, "sample-must-never-execute");
 const metrics: { label: string; input: number; cached: number; from: string; prefixItems: number }[] = [];
 interface Prefix { settings: unknown; items: unknown[]; label: string; input: number }
@@ -68,11 +70,16 @@ const provider = createServer(async (req, res) => {
   if (branch) {
     helpers.push(progress ? "progress" : "voice");
     if (!matches(active) || !active || items.length <= active.items.length) problems.push("not an exact main prefix: " + label);
+    const last = items.at(-1);
+    const format = progress ? replyFormat(160, true) : replyFormat(320, false);
+    if (last?.role !== "user" || !last.content?.at(-1)?.text?.endsWith(format + "\n" + directText) ||
+        raw.split(directText).length !== 2) problems.push("missing or misplaced sample instruction: " + label);
     if (progress && (!tail.includes("Inspect the fixture") || !tail.includes("excerpt"))) problems.push("missing evidence");
     if (voice && (!tail.includes(text) || raw.includes("Checked step ") || raw.includes("Optional progress update"))) problems.push("wrong voice snapshot");
     text = progress ? "SAY: Checked step " + main + "." : "SAY: All done.";
+    if (mode === "invalid") text = voice ? "SKIP" : main === 2 ? "" : "No prefix.";
   } else {
-    if (raw.includes("Checked step ") || raw.includes("Optional progress update") || raw.includes("Write a voice note")) problems.push("sample in main");
+    if (raw.includes(directText) || raw.includes("Checked step ") || raw.includes("Optional progress update") || raw.includes("Write a voice note")) problems.push("sample in main");
     if (main > 1 && !matches(active)) problems.push("changed main prefix");
     active = { settings, items, label, input };
     if (main === 2 || main === 3) {

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { SendTurnInput } from "../contracts.ts";
 import { useCodexTurns } from "../testing/codex-driver-turns.ts";
 import { canSample, codexReplyRequest, createCodexReplies } from "./codex-reply.ts";
+import { replyFormat } from "./pi-reply-format.ts";
 import type { ReplyRequest, UpdateKind } from "./pi-reply.ts";
 
 function fixture() {
@@ -119,12 +120,33 @@ describe("Codex helper CLI and main driver", () => {
     expect(helpers.policy.book).not.toHaveBeenCalled();
   });
 
-  it.each([{ text: null }, { sourceTurnId: "other" }, { cachedInputTokens: null }, { cachedInputTokens: 0 },
+  it.each([{ text: null }, { text: "" }, { text: "Plan: check." }, { sourceTurnId: "other" }, { cachedInputTokens: null }, { cachedInputTokens: 0 },
     { cachedInputTokens: 121 }, { text: " SAY: Done." }, { text: "SKIP" }])("drops unusable samples and books reported usage %j", async fields => {
     const { helpers, route, sample } = fixture();
     route.connection.sample.mockResolvedValue({ ...sample, ...fields });
     expect(await codexReplyRequest(helpers, "t", route)({ mode: "always" }, "prompt")).toBeUndefined();
     expect(helpers.policy.book).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["progress", "auto", 160, true],
+    ["smart-voice", "auto", 320, true],
+    ["smart-voice", "always", 320, false],
+  ] as const)("appends the direct-text rule after the %s format in %s mode", async (job, mode, limit, optional) => {
+    const { helpers, route, sample } = fixture();
+    const task = "Visible context\n" + replyFormat(limit, optional);
+    const request = codexReplyRequest(helpers, "t", route);
+    const rule = "Return only the finished short text directly in the exact format above. Do not call tools, ask questions, outline a plan, or describe your process.";
+    expect(await request({ mode }, task, job)).toBe("Done.");
+    expect(route.connection.sample.mock.calls[0][0]).toMatchObject({ prompt: task + "\n" + rule });
+    route.connection.sample.mockResolvedValue({ ...sample, text: "SKIP" });
+    expect(await request({ mode }, task, job)).toBeUndefined();
+  });
+
+  it("counts the added rule against the existing sample prompt limit", async () => {
+    const { helpers, route } = fixture();
+    expect(await codexReplyRequest(helpers, "t", route)({}, "x".repeat(32000))).toBeUndefined();
+    expect(route.connection.sample).not.toHaveBeenCalled();
   });
 
   it("inherits native settings and books the sample separately from the main turn", async () => {
@@ -133,7 +155,7 @@ describe("Codex helper CLI and main driver", () => {
     replies.item(false, tool);
     expect(await updates.ready.mock.calls[0][1]({ model: "other/pi", effort: "medium" }, "progress")).toBe("Done.");
     expect(route.connection.sample).toHaveBeenCalledWith({
-      threadId: "native", expectedTurnId: "native-turn", prompt: "Visible evidence\nprogress",
+      threadId: "native", expectedTurnId: "native-turn", prompt: expect.stringMatching(/^Visible evidence\nprogress\n/),
       disableMcp: true, stream: false, allowInProgressTurn: true,
     }, expect.any(AbortSignal));
     expect(helpers.policy.book).toHaveBeenCalledWith(route.model, { input: 120, cachedInput: 20, output: 7 }, undefined, "progress");

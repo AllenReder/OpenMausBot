@@ -17,7 +17,7 @@ posts a normal bot message through the host API. A local command returns
 ```sh
 for model in gpt-6-luna gpt-6.2-astra
 do
-  for mode in hot cold tool
+  for mode in hot cold tool invalid
   do
     node --experimental-strip-types scripts/verify-codex-replies.ts "$(command -v codex)" "$model" "$mode" || exit 1
   done
@@ -38,6 +38,12 @@ tool calls and outputs. It compares all remaining JSON settings except
 thread headers, and rejects sample text in subsequent main requests. A fixture
 instruction marker must survive in the inherited prefix. The synthetic key
 must never enter the prompt. The check prints only metrics on success.
+
+Each sample ends with an instruction to return short text directly, without
+tool calls, questions, plans or process narration. It follows the shared
+format rules. Progress and automatic voice still allow `SKIP`.
+Always-on voice requires a single line prefixed with `SAY: `.
+The added line counts toward the 32,000-character sample prompt limit.
 
 Only a completed main response can populate the simulated cache. Samples
 never write to it. The fixture holds M2 and M3 open until a sample arrives.
@@ -66,7 +72,9 @@ on the successful, persisted, non-question final answer. Cold mode forces
 only the helper cache counts to zero and must deliver nothing. Tool mode
 returns a valid command instead of text on every sample. It must produce no
 marker file, extra main activity, follow-up request, bubble or audio.
-The simulator cannot prove that a remote server would never execute a hosted tool.
+Invalid mode returns empty text, text missing the required prefix and SKIP
+for always-on voice. None should reach the user. The prompt guides the model
+and cannot enforce server-side tool policy.
 
 ## Protocol and limits
 
@@ -106,10 +114,8 @@ subscription, second login, credential copy, or injected history item.
 
 ## Before any live acceptance
 
-First establish a provider guarantee that the chosen route executes no
-server-side tools for samples, or use a supported API with enforceable
-tool selection and verify the resulting prefix again. Obtain approval for
-real usage and full inherited context. Use only synthetic long test data,
+Keep the existing permissions and local execution restrictions. Obtain
+approval for real usage and full inherited context. Use only synthetic long test data,
 one provider, account, model, transport and effort at a time. Use a fresh
 unique marker early in a cacheable prefix per run. Include a main-only
 cold start and a repeated main baseline. Run progress-only and voice-only

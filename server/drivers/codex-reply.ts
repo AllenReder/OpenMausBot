@@ -27,7 +27,8 @@ export function canSample(userAgent: unknown, model: string, endpoint?: string):
 const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export function codexReplyRequest(helpers: Helpers, turnId: string, route: Route, cancel?: AbortSignal): ReplyRequest {
-  return async ({ timeoutMs = 12000, mode }, prompt, job = "smart-voice") => {
+  return async ({ timeoutMs = 12000, mode }, task, job = "smart-voice") => {
+    const prompt = task + "\nReturn only the finished short text directly in the exact format above. Do not call tools, ask questions, outline a plan, or describe your process.";
     const expectedTurnId = route.turnId();
     if (job === "acknowledge" || !expectedTurnId || prompt.length > 32000) return;
     const timer = AbortSignal.timeout(timeoutMs);
